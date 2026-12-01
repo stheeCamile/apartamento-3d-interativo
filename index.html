@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apê 205 — Maquete Realista com Modelos 3D & Texturas PBR</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #ebe6de; color: #2b2520; overflow: hidden; user-select: none;
+    }
+    #canvas-container { width: 100vw; height: 100vh; display: block; cursor: grab; }
+    #canvas-container:active { cursor: grabbing; }
+
+    #loader-bar {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      background: rgba(255, 252, 247, 0.96); border: 1px solid #d4b996;
+      border-radius: 14px; padding: 18px 26px; z-index: 50; text-align: center;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.14);
+    }
+    #loader-bar h3 { font-size: 14px; color: #3a2e22; margin-bottom: 6px; }
+    #loader-bar p { font-size: 12px; color: #7a6856; }
+
+    .hud-top {
+      position: fixed; top: 14px; left: 14px;
+      background: rgba(255, 252, 247, 0.92); backdrop-filter: blur(12px);
+      border: 1px solid rgba(160, 130, 95, 0.28); border-radius: 12px;
+      padding: 12px 16px; max-width: 345px; z-index: 10;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+    }
+    .hud-top h1 { font-size: 14px; font-weight: 700; color: #3a2e22; margin-bottom: 4px; }
+    .hud-top p { font-size: 12px; color: #665a4e; line-height: 1.4; }
+
+    .teleport-panel {
+      position: fixed; top: 14px; right: 14px;
+      background: rgba(255, 252, 247, 0.92); backdrop-filter: blur(12px);
+      border: 1px solid rgba(160, 130, 95, 0.28); border-radius: 12px;
+      padding: 12px; z-index: 10; display: flex; flex-direction: column; gap: 6px; width: 215px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+    }
+    .teleport-panel h2 { font-size: 11px; color: #7a6248; text-transform: uppercase; letter-spacing: 0.7px; margin-bottom: 2px; }
+
+    .controls-panel {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+      background: rgba(255, 252, 247, 0.94); backdrop-filter: blur(12px);
+      border: 1px solid rgba(160, 130, 95, 0.28); border-radius: 14px;
+      padding: 9px 14px; z-index: 10;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.1);
+    }
+    button {
+      background: #f5f0e8; color: #3a2e22;
+      border: 1px solid rgba(160, 130, 95, 0.35); border-radius: 8px;
+      padding: 7px 12px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    button:hover { background: #e8dfd2; border-color: #b58c5a; }
+    button.active { background: #b58c5a; color: #ffffff; border-color: #967042; }
+
+    .dpad {
+      position: fixed; bottom: 74px; right: 16px;
+      display: none; grid-template-columns: repeat(3, 38px); gap: 4px; z-index: 10;
+    }
+    .dpad button { padding: 8px 0; font-size: 14px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="loader-bar">
+    <h3>Carregando móveis e texturas reais (Poly Haven PBR)...</h3>
+    <p id="loader-status">Preparando maquete do Apê 205...</p>
+  </div>
+
+  <div class="hud-top">
+    <h1>Apê 205 — Maquete Realista (53,36 m²)</h1>
+    <p id="mode-desc">3D Livre: arraste para girar, scroll para zoom. Clique nos cômodos à direita para entrar!</p>
+  </div>
+
+  <div class="teleport-panel">
+    <h2>Entrar no Cômodo</h2>
+    <button class="tp-btn" data-tp="sacada">Sacada → Cozinha</button>
+    <button class="tp-btn" data-tp="sala">Entrada → Sacada</button>
+    <button class="tp-btn" data-tp="cozinha">Cozinha → Passa-prato</button>
+    <button class="tp-btn" data-tp="casal">Quarto Casal</button>
+    <button class="tp-btn" data-tp="office">Quarto Solteiro / Office</button>
+    <button class="tp-btn" data-tp="bwc">Banheiro</button>
+  </div>
+
+  <div class="dpad" id="dpad">
+    <div></div><button id="mv-fwd">▲</button><div></div>
+    <button id="mv-left">◀</button><button id="mv-back">▼</button><button id="mv-right">▶</button>
+  </div>
+
+  <div class="controls-panel">
+    <button id="btn-orbit" class="active">3D Livre</button>
+    <button id="btn-top">Planta Baixa</button>
+    <button id="btn-walk">Passeio (1ª Pessoa)</button>
+    <button id="btn-ao" class="active">Sombras Realistas (SSAO)</button>
+    <button id="btn-ceil">Teto: Visível em 1ªP</button>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+    import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xece7df);
+    scene.fog = new THREE.Fog(0xece7df, 22, 46);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(4.5, 7.2, 9.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    // Ambiente PBR realista + RectAreaLights
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.55;
+    RectAreaLightUniformsLib.init();
+
+    // Post-processing com SSAO (sombras de contato reais nos cantos e móveis!)
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const ssaoPass = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight);
+    ssaoPass.kernelRadius = 0.45;
+    ssaoPass.minDistance = 0.002;
+    ssaoPass.maxDistance = 0.14;
+    composer.addPass(ssaoPass);
+    composer.addPass(new OutputPass());
+    let useAO = true;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(4.3, 0.8, 3.1);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+
+    // Iluminação arquitetônica
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cfc2, 0.65));
+    const sun = new THREE.DirectionalLight(0xfff6ea, 1.45);
+    sun.position.set(11, 13, 8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.camera.left = -8; sun.shadow.camera.right = 12;
+    sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -10;
+    scene.add(sun);
+
+    function addWarmPoint(x, y, z, i = 0.9) {
+      const p = new THREE.PointLight(0xffdfba, i, 6.0, 1.7);
+      p.position.set(x, y, z); scene.add(p);
+    }
+    addWarmPoint(3.15, 2.35, 1.55, 1.0);
+    addWarmPoint(6.6, 2.35, 1.35, 1.0);
+    addWarmPoint(6.9, 2.35, 4.5, 0.95);
+    addWarmPoint(2.9, 2.35, 4.5, 0.95);
+
+    // RectAreaLights nos painéis de LED e janelas
+    function addAreaLight(color, intensity, w, h, x, y, z, lx, ly, lz) {
+      const rl = new THREE.RectAreaLight(color, intensity, w, h);
+      rl.position.set(x, y, z);
+      rl.lookAt(lx, ly, lz);
+      scene.add(rl);
+    }
+    addAreaLight(0xfff8ef, 3.5, 1.6, 2.1, 8.1, 1.2, 1.7, 5.5, 1.0, 1.7); // Luz natural da sacada!
+    addAreaLight(0xffd296, 4.0, 2.0, 0.15, 6.75, 2.22, 2.46, 6.75, 1.2, 2.46); // LED painel sala
+    addAreaLight(0xffd296, 3.5, 1.6, 0.15, 7.28, 2.00, 2.76, 7.28, 1.2, 2.76); // LED painel casal
+
+    // ==========================================
+    // TEXTURAS DE RELEVO PBR + PALETA CLARA EXATA DO PROJETO
+    // ==========================================
+    const texLoader = new THREE.TextureLoader();
+    texLoader.setCrossOrigin('anonymous');
+    function loadReliefPBR(base, rx, ry, colorHex, roughness, metalness = 0.03) {
+      const nor = texLoader.load(`https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/${base}/${base}_nor_gl_1k.jpg`);
+      const rgh = texLoader.load(`https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/${base}/${base}_rough_1k.jpg`);
+      [nor, rgh].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); });
+      return new THREE.MeshStandardMaterial({
+        color: colorHex, normalMap: nor, normalScale: new THREE.Vector2(0.45, 0.45),
+        roughnessMap: rgh, roughness, metalness
+      });
+    }
+
+    const matFloorWood = loadReliefPBR('herringbone_parquet', 4, 4, 0xd8bc98, 0.42); // Piso carvalho claro luminoso
+    const matWoodJoinery = loadReliefPBR('ash_veneer', 2, 2, 0xb06d38, 0.42);       // Freijó mel quente (exato das suas fotos!)
+    const matWall = loadReliefPBR('beige_wall_001', 3, 2, 0xe0d7ca, 0.9);           // Parede Greige suave (contrasta com boiserie branca!)
+    const matMarble = loadReliefPBR('marble_01', 2, 2, 0xf2ece3, 0.2);              // Mármore claro!
+
+    const matCeiling = new THREE.MeshStandardMaterial({ color: 0xf9f6f0, roughness: 0.9 });
+    const matTrim = new THREE.MeshStandardMaterial({ color: 0xf7f3ec, roughness: 0.5 }); // Boiserie e rodapé Off-White
+    const matFendi = new THREE.MeshStandardMaterial({ color: 0xbcb1a3, roughness: 0.44, metalness: 0.04 }); // Laca Fendi das fotos 1, 2 e 3!
+    const matGap = new THREE.MeshStandardMaterial({ color: 0x5b4f43, roughness: 0.8 }); // Frisos entre portas dos armários
+    const matBoucle = new THREE.MeshStandardMaterial({ color: 0xf3ede3, roughness: 0.9 });
+    const matTaupe = new THREE.MeshStandardMaterial({ color: 0x968777, roughness: 0.85 }); // Manta tricô
+    const matSage = new THREE.MeshStandardMaterial({ color: 0x4f5d43, roughness: 0.82 }); // Verde oliva profundo (foto 1!)
+    const matRose = new THREE.MeshStandardMaterial({ color: 0xc28a82, roughness: 0.65 }); // Veludo rosê queimado (cadeira penteadeira foto 3!)
+    const matCaramel = new THREE.MeshStandardMaterial({ color: 0xb87644, roughness: 0.65 }); // Caramelo quente
+    const matRug = new THREE.MeshStandardMaterial({ color: 0xd9cfc1, roughness: 0.95 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: 0xd4ae62, roughness: 0.22, metalness: 0.88 });
+    const matChrome = new THREE.MeshStandardMaterial({ color: 0xd8dce0, roughness: 0.15, metalness: 0.92 });
+    const matGlass = new THREE.MeshPhysicalMaterial({ color: 0xdcebf0, transparent: true, opacity: 0.25, roughness: 0.04, reflectivity: 0.9 });
+    const matMirror = new THREE.MeshStandardMaterial({ color: 0xeaf0f2, roughness: 0.03, metalness: 0.96 });
+    const matScreen = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.08, metalness: 0.3 });
+    const matLed = new THREE.MeshBasicMaterial({ color: 0xffe2b3 });
+    const matCeramic = new THREE.MeshStandardMaterial({ color: 0xf2ede4, roughness: 0.28 });
+    const matCurtain = new THREE.MeshStandardMaterial({ color: 0xfaf7f2, transparent: true, opacity: 0.86, roughness: 0.95 });
+
+    function addM(geo, mat, x, y, z, p = scene, s = true) {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
+      if (s) { m.castShadow = true; m.receiveShadow = true; }
+      p.add(m); return m;
+    }
+    const rbox = (w, h, d, mat, x, y, z, r = 0.02, p = scene, s = true) => addM(new RoundedBoxGeometry(w, h, d, 3, r), mat, x, y, z, p, s);
+    const box = (w, h, d, mat, x, y, z, p = scene, s = true) => addM(new THREE.BoxGeometry(w, h, d), mat, x, y, z, p, s);
+    const cyl = (rt, rb, h, mat, x, y, z, p = scene, s = true) => addM(new THREE.CylinderGeometry(rt, rb, h, 24), mat, x, y, z, p, s);
+
+    // Pisos
+    box(6.35, 0.05, 2.55, matFloorWood, 1.75 + 6.35/2, -0.025, 2.55/2, scene, false);
+    box(1.75, 0.05, 5.45, matMarble, 1.75/2, -0.025, 5.45/2, scene, false);
+    box(0.95, 0.05, 1.90, matMarble, 8.25 + 0.95/2, -0.025, 0.80 + 1.90/2, scene, false);
+    box(2.40, 0.05, 3.60, matFloorWood, 1.75 + 2.40/2, -0.025, 2.70 + 3.60/2, scene, false);
+    box(1.20, 0.05, 3.50, matMarble, 4.30 + 1.20/2, -0.025, 2.70 + 3.50/2, scene, false);
+    box(2.45, 0.05, 3.60, matFloorWood, 5.65 + 2.45/2, -0.025, 2.70 + 3.60/2, scene, false);
+
+    // Paredes + Rodapés + Boiseries
+    const wallGroup = new THREE.Group(); scene.add(wallGroup);
+    const WALL_H = 2.68, T = 0.14;
+    function wall(x1, z1, x2, z2, h = WALL_H) {
+      const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz), ang = -Math.atan2(dz, dx);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, h, T), matWall);
+      m.position.set((x1 + x2)/2, h/2, (z1 + z2)/2); m.rotation.y = ang;
+      m.castShadow = true; m.receiveShadow = true; wallGroup.add(m);
+      if (h > 1.5) {
+        const rb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.09, T + 0.014), matTrim);
+        rb.position.set((x1 + x2)/2, 0.045, (z1 + z2)/2); rb.rotation.y = ang;
+        wallGroup.add(rb);
+      }
+    }
+    wall(0, 0, 8.15, 0);
+    wall(0, 0, 0, 0.25);
+    wall(0, 1.10, 0, 5.45);
+    wall(0, 5.45, 1.65, 5.45, 1.1);
+    wall(1.68, 2.62, 1.68, 5.45);
+    wall(1.68, 6.35, 8.15, 6.35, 1.0);
+    wall(8.15, 2.62, 8.15, 6.35);
+    wall(8.15, 0, 8.15, 0.90);
+    wall(8.15, 2.70, 9.20, 2.70, 1.05);
+    wall(9.20, 0.80, 9.20, 2.70, 1.05);
+    wall(8.15, 0.80, 9.20, 0.80, 1.05);
+    wall(1.68, 2.62, 4.22, 2.62);
+    wall(4.22, 3.55, 4.22, 6.35);
+    wall(5.58, 2.62, 8.15, 2.62);
+    wall(5.58, 3.55, 5.58, 6.35);
+    wall(5.05, 3.72, 5.58, 3.72);
+
+    // Molduras Boiserie reais em relevo na parede da sala
+    [2.6, 3.8, 5.9, 7.2].forEach(bx => {
+      box(0.95, 0.025, 0.02, matTrim, bx, 2.25, 0.08, wallGroup);
+      box(0.95, 0.025, 0.02, matTrim, bx, 0.90, 0.08, wallGroup);
+      box(0.025, 1.35, 0.02, matTrim, bx - 0.46, 1.57, 0.08, wallGroup);
+      box(0.025, 1.35, 0.02, matTrim, bx + 0.46, 1.57, 0.08, wallGroup);
+    });
+
+    // Portas, Sacada e Cortinas
+    function addDoor(x, z, rotY = 0) {
+      const g = new THREE.Group();
+      box(0.76, 2.12, 0.04, matTrim, 0, 1.06, 0, g);
+      cyl(0.015, 0.015, 0.12, matBrass, 0.30, 1.0, 0.03, g);
+      g.position.set(x, 0, z); g.rotation.y = rotY; wallGroup.add(g);
+    }
+    addDoor(0.28, 0.72, Math.PI/3);
+    addDoor(4.22, 3.15, Math.PI/2);
+    addDoor(5.58, 3.15, Math.PI/2);
+
+    box(0.03, 2.18, 1.60, matGlass, 8.15, 1.09, 1.70, scene, false);
+    box(0.05, 2.20, 0.04, matTrim, 8.15, 1.10, 0.92, wallGroup);
+    box(0.05, 2.20, 0.04, matTrim, 8.15, 1.10, 2.50, wallGroup);
+
+    const ceilingGroup = new THREE.Group(); ceilingGroup.visible = false; scene.add(ceilingGroup);
+    box(8.2, 0.08, 6.4, matCeiling, 4.1, 2.70, 3.2, ceilingGroup, false);
+    box(2.4, 0.02, 0.035, matLed, 6.6, 2.655, 1.25, ceilingGroup, false);
+    // Perfil de LED em L no teto do quarto casal (igual foto 2!)
+    box(1.75, 0.02, 0.035, matLed, 6.87, 2.655, 4.1, ceilingGroup, false);
+    box(0.035, 0.02, 1.25, matLed, 6.01, 2.655, 4.71, ceilingGroup, false);
+
+    function addCurtain(x, z, w, rotY = 0) {
+      const g = new THREE.Group();
+      for (let i = 0; i < 10; i++) cyl(0.035, 0.045, 2.50, matCurtain, -w/2 + (i+0.5)*(w/10), 1.26, 0, g, true);
+      g.position.set(x, 0, z); g.rotation.y = rotY; wallGroup.add(g);
+    }
+    addCurtain(8.05, 1.25, 0.70, Math.PI/2);
+    addCurtain(2.65, 6.24, 1.45, 0);
+    addCurtain(6.87, 6.24, 1.10, 0);
+
+    // ==========================================
+    // MARCENARIA SOB MEDIDA (COM FRISOS E PUXADORES)
+    // ==========================================
+    // Passa-prato arquitetônico alinhado à parede do quarto de solteiro (x=1.68)
+    box(0.14, 0.96, 1.54, matWall, 1.68, 0.48, 1.85, wallGroup);
+    rbox(0.46, 0.045, 1.56, matMarble, 1.68, 0.98, 1.85, 0.015);
+    box(0.14, 0.56, 1.54, matWall, 1.68, 2.40, 1.85, wallGroup);
+    box(0.16, 1.18, 0.05, matWoodJoinery, 1.68, 1.59, 1.10, wallGroup);
+    box(0.16, 1.18, 0.05, matWoodJoinery, 1.68, 1.59, 2.60, wallGroup);
+
+    // Banco estofado da mesa de jantar (parede quarto solteiro) + almofadas personalidade
+    rbox(1.55, 0.15, 0.46, matBoucle, 3.15, 0.38, 2.30, 0.04);
+    rbox(1.55, 0.42, 0.09, matBoucle, 3.15, 0.65, 2.50, 0.035);
+    rbox(1.50, 0.28, 0.40, matWoodJoinery, 3.15, 0.14, 2.30, 0.01);
+    rbox(0.38, 0.32, 0.12, matCaramel, 2.58, 0.61, 2.40, 0.04);
+    rbox(0.38, 0.32, 0.12, matSage, 3.72, 0.61, 2.40, 0.04);
+    cyl(0.008, 0.008, 0.75, matBrass, 2.75, 2.30, 1.65, scene, false);
+    cyl(0.008, 0.008, 0.75, matBrass, 3.55, 2.30, 1.65, scene, false);
+    rbox(1.22, 0.035, 0.04, matBrass, 3.15, 1.92, 1.65, 0.01, scene, false);
+
+    // Quadros minimalistas acima do sofá
+    [6.22, 6.98].forEach((qx, idx) => {
+      box(0.56, 0.74, 0.025, matWoodJoinery, qx, 1.56, 0.085, wallGroup);
+      box(0.50, 0.68, 0.03, matBoucle, qx, 1.56, 0.09, wallGroup, false);
+      box(0.24, 0.34, 0.032, idx === 0 ? matCaramel : matSage, qx, 1.56, 0.092, wallGroup, false);
+    });
+
+    // Tapete + Painel TV Sala + Espelho entrada
+    box(2.70, 0.012, 1.85, matRug, 6.60, 0.006, 1.35, scene, false);
+    box(0.88, 1.08, 0.02, matBrass, 3.15, 1.48, 0.09, wallGroup);
+    box(0.82, 1.02, 0.025, matMirror, 3.15, 1.48, 0.095, wallGroup, false);
+    // Painel TV Sala (Freijó mel quente + Ripado lateral + Rack Fendi com LED por baixo!)
+    box(2.15, 2.25, 0.04, matWoodJoinery, 6.75, 1.15, 2.52);
+    for (let rx = 5.72; rx <= 6.08; rx += 0.045) box(0.022, 2.25, 0.03, matWoodJoinery, rx, 1.15, 2.49);
+    for (let rx = 7.42; rx <= 7.78; rx += 0.045) box(0.022, 2.25, 0.03, matWoodJoinery, rx, 1.15, 2.49);
+    box(2.15, 0.025, 0.05, matLed, 6.75, 2.26, 2.49, scene, false);
+    box(2.15, 0.025, 0.05, matLed, 6.75, 0.53, 2.49, scene, false);
+    rbox(2.15, 0.30, 0.32, matFendi, 6.75, 0.36, 2.38, 0.015);
+    box(2.10, 0.015, 0.04, matLed, 6.75, 0.20, 2.44, scene, false);
+    box(1.30, 0.74, 0.03, matScreen, 6.75, 1.38, 2.45);
+
+    // Cozinha & Serviço
+    rbox(0.62, 0.88, 2.45, matFendi, 0.35, 0.44, 2.90, 0.01);
+    rbox(0.64, 0.04, 2.45, matMarble, 0.35, 0.89, 2.90, 0.01);
+    box(0.38, 0.015, 0.52, matChrome, 0.35, 0.915, 2.45);
+    cyl(0.012, 0.012, 0.26, matChrome, 0.18, 1.04, 2.45);
+    box(0.52, 0.02, 0.72, matScreen, 0.35, 0.92, 3.55);
+    rbox(0.72, 1.85, 0.70, matChrome, 0.40, 0.925, 1.35, 0.02);
+    rbox(0.62, 0.88, 1.15, matFendi, 0.35, 0.44, 4.80, 0.01);
+    rbox(0.64, 0.04, 1.15, matMarble, 0.35, 0.89, 4.80, 0.01);
+
+    // Quarto Casal — EXATO DAS SUAS 3 INSPIRAÇÕES (Ponte com moldura Freijó + portas Fendi frisadas + Painel/Penteadeira LED + Cadeira Rosê!)
+    box(2.15, 0.012, 2.30, matRug, 6.87, 0.006, 5.10, scene, false);
+    box(1.48, 2.00, 0.04, matWoodJoinery, 6.87, 1.00, 6.26); // Nicho madeira atrás da cama
+    box(1.46, 0.03, 0.22, matWoodJoinery, 6.87, 1.55, 6.16); // Prateleira no nicho igual foto 2!
+    rbox(1.38, 0.26, 1.88, matWoodJoinery, 6.87, 0.13, 5.28, 0.02);
+    rbox(1.36, 0.22, 1.86, matBoucle, 6.87, 0.37, 5.28, 0.06);
+    rbox(1.38, 0.08, 1.10, matTaupe, 6.87, 0.49, 4.95, 0.03); // Manta tricô taupe
+    rbox(0.55, 0.12, 0.34, matBoucle, 6.52, 0.52, 6.02, 0.04);
+    rbox(0.55, 0.12, 0.34, matBoucle, 7.22, 0.52, 6.02, 0.04);
+    rbox(0.46, 0.14, 0.18, matSage, 6.87, 0.54, 5.82, 0.04); // Almofada verde oliva igual foto 1!
+
+    // Ponte em volta da cama com moldura em Freijó e frisos entre portas Fendi (igual foto 2!)
+    box(2.48, 2.52, 0.04, matWoodJoinery, 6.87, 1.26, 6.28); // Moldura fundo madeira
+    rbox(0.50, 0.58, 0.52, matFendi, 5.88, 0.29, 6.02, 0.008); // Criado esq
+    rbox(0.50, 1.45, 0.52, matFendi, 5.88, 1.78, 6.02, 0.008); // Armário esq
+    rbox(0.50, 0.58, 0.52, matFendi, 7.86, 0.29, 6.02, 0.008); // Criado dir
+    rbox(0.50, 1.45, 0.52, matFendi, 7.86, 1.78, 6.02, 0.008); // Armário dir
+    for (let px = 6.25; px <= 7.49; px += 0.36) {
+      rbox(0.34, 0.52, 0.52, matFendi, px, 2.24, 6.02, 0.006); // Portas ponte
+      box(0.015, 0.52, 0.53, matGap, px + 0.175, 2.24, 6.02);  // Friso entre portas
+    }
+
+    // Parede oposta: Painel Freijó + Ripado + Maleiro Fendi + Cômoda Fendi LED + Penteadeira LED + Cadeira Rosê!
+    box(1.65, 2.48, 0.04, matWoodJoinery, 7.28, 1.24, 2.71);
+    for (let rx = 6.48; rx <= 6.62; rx += 0.035) box(0.018, 2.02, 0.03, matWoodJoinery, rx, 1.02, 2.74); // Ripado lateral foto 3!
+    rbox(1.65, 0.45, 0.38, matFendi, 7.28, 2.26, 2.88, 0.01);
+    box(1.65, 0.025, 0.03, matLed, 7.28, 2.02, 2.74, scene, false); // LED topo painel
+    box(0.95, 0.025, 0.03, matLed, 6.92, 0.62, 2.74, scene, false); // LED em cima da cômoda
+    rbox(0.95, 0.46, 0.38, matFendi, 6.92, 0.38, 2.88, 0.012); // Cômoda suspensa
+    box(0.95, 0.02, 0.04, matLed, 6.92, 0.14, 2.88, scene, false); // LED embaixo da cômoda foto 3!
+    box(0.85, 0.48, 0.03, matScreen, 6.92, 1.38, 2.75);
+    rbox(0.68, 0.14, 0.38, matFendi, 7.75, 0.72, 2.88, 0.01);
+    box(0.56, 0.86, 0.025, matLed, 7.75, 1.32, 2.74, scene, false); // Espelho LED foto 1 e 3!
+    box(0.49, 0.79, 0.03, matMirror, 7.75, 1.32, 2.75, scene, false);
+    // Cadeira concha veludo rosê na penteadeira (foto 3!)
+    rbox(0.40, 0.08, 0.38, matRose, 7.75, 0.44, 3.24, 0.035);
+    rbox(0.40, 0.32, 0.08, matRose, 7.75, 0.62, 3.40, 0.035);
+    [[-0.14,-0.12],[0.14,-0.12],[-0.14,0.12],[0.14,0.12]].forEach(([lx,lz]) => cyl(0.012, 0.008, 0.42, matBrass, 7.75+lx, 0.21, 3.24+lz));
+
+    // Quarto Solteiro / Office (Guarda-roupa parede banheiro + escrivaninha na janela)
+    for (let i = 0; i < 4; i++) {
+      rbox(0.55, 2.45, 0.64, matFendi, 3.87, 1.225, 3.97 + i*0.65, 0.008);
+      cyl(0.01, 0.01, 0.35, matBrass, 3.59, 1.15, 3.97 + i*0.65);
+    }
+    rbox(1.65, 0.04, 0.52, matWoodJoinery, 2.65, 0.74, 5.98, 0.01);
+    rbox(0.42, 0.70, 0.50, matFendi, 2.04, 0.35, 5.98, 0.01);
+    box(0.48, 0.30, 0.025, matScreen, 2.75, 0.96, 6.12);
+
+    // Banheiro
+    rbox(0.55, 0.45, 0.45, matFendi, 5.15, 0.60, 4.05, 0.01);
+    rbox(0.56, 0.04, 0.46, matMarble, 5.15, 0.84, 4.05, 0.01);
+    box(0.52, 0.75, 0.02, matMirror, 5.15, 1.45, 3.80, scene, false);
+    rbox(0.38, 0.40, 0.58, matCeramic, 4.65, 0.20, 4.85, 0.08);
+    box(1.15, 2.00, 0.025, matGlass, 4.90, 1.00, 5.35, scene, false);
+
+    // ==========================================
+    // MODELOS 3D REAIS DO POLY HAVEN (GLTF 1K)
+    // ==========================================
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.setCrossOrigin('anonymous');
+    const modelCache = new Map();
+    const loaderBar = document.getElementById('loader-bar');
+    const loaderStatus = document.getElementById('loader-status');
+
+    async function getGLTF(name) {
+      if (!modelCache.has(name)) {
+        const url = `https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/${name}/${name}_1k.gltf`;
+        modelCache.set(name, gltfLoader.loadAsync(url));
+      }
+      const gltf = await modelCache.get(name);
+      return gltf.scene.clone(true);
+    }
+
+    async function placeModel(name, { x, y = 0, z, targetW, targetH, targetD, fit = null, rotY = 0, recolorHex = null, roughness = 0.75 }) {
+      const obj = await getGLTF(name);
+      obj.rotation.y = rotY;
+      obj.updateMatrixWorld(true);
+      let b = new THREE.Box3().setFromObject(obj);
+      let size = b.getSize(new THREE.Vector3());
+
+      // Se passou fit: [W, H, D], orienta automaticamente e garante que nunca vaze da medida!
+      if (fit) {
+        const [fw, fh, fd] = fit;
+        if (fw && fd && ((fw > fd) !== (size.x > size.z))) {
+          obj.rotation.y += Math.PI / 2;
+          obj.updateMatrixWorld(true);
+          b = new THREE.Box3().setFromObject(obj);
+          size = b.getSize(new THREE.Vector3());
+        }
+        const sx = fw ? fw / size.x : Infinity;
+        const sy = fh ? fh / size.y : Infinity;
+        const sz = fd ? fd / size.z : Infinity;
+        obj.scale.multiplyScalar(Math.min(sx, sy, sz));
+      } else {
+        let scale = 1;
+        if (targetW) scale = targetW / size.x;
+        else if (targetH) scale = targetH / size.y;
+        else if (targetD) scale = targetD / size.z;
+        obj.scale.multiplyScalar(scale);
+      }
+
+      obj.updateMatrixWorld(true);
+      const b2 = new THREE.Box3().setFromObject(obj);
+      const center = b2.getCenter(new THREE.Vector3());
+      obj.position.set(x - center.x, y - b2.min.y, z - center.z);
+      obj.traverse(ch => {
+        if (ch.isMesh) {
+          ch.castShadow = true; ch.receiveShadow = true;
+          if (recolorHex !== null && ch.material) {
+            const old = ch.material;
+            ch.material = new THREE.MeshStandardMaterial({
+              color: recolorHex,
+              normalMap: old.normalMap || null,
+              roughnessMap: old.roughnessMap || null,
+              roughness, metalness: 0.04
+            });
+          }
+        }
+      });
+      scene.add(obj);
+      return obj;
+    }
+
+    const placements = [
+      // Sofá real na sala (linho creme claro contrastando com a parede greige!)
+      ['sofa_03', { x: 6.60, z: 0.62, fit: [2.20, 0.90, 1.05], rotY: 0, recolorHex: 0xf4eee4, roughness: 0.9 }],
+      // Almofadas reais (verde oliva profundo das suas inspirações!)
+      ['throw_pillows_01', { x: 6.20, y: 0.42, z: 0.55, fit: [0.85, 0.45, 0.45], rotY: 0.1, recolorHex: 0x4f5d43, roughness: 0.85 }],
+      // Mesa de centro redonda real (Freijó mel quente!)
+      ['coffee_table_round_01', { x: 6.60, z: 1.65, fit: [0.82, 0.42, 0.82], rotY: 0, recolorHex: 0xb06d38, roughness: 0.45 }],
+      // Vaso cerâmico real na mesa de centro
+      ['ceramic_vase_01', { x: 6.55, y: 0.40, z: 1.62, targetH: 0.24, recolorHex: 0xf2ede4, roughness: 0.35 }],
+      // Mesa de jantar real (Freijó mel quente!)
+      ['dining_table', { x: 3.15, z: 1.65, fit: [1.55, 0.78, 0.88], rotY: 0, recolorHex: 0xb06d38, roughness: 0.42 }],
+      // 4 cadeiras reais ao redor da mesa (creme claro contrastando com a mesa Freijó!)
+      ['dining_chair_02', { x: 2.65, z: 1.05, targetH: 0.84, rotY: 0, recolorHex: 0xede5d8, roughness: 0.65 }],
+      ['dining_chair_02', { x: 3.15, z: 1.05, targetH: 0.84, rotY: 0, recolorHex: 0xede5d8, roughness: 0.65 }],
+      ['dining_chair_02', { x: 3.65, z: 1.05, targetH: 0.84, rotY: 0, recolorHex: 0xede5d8, roughness: 0.65 }],
+      ['dining_chair_02', { x: 2.18, z: 1.65, targetH: 0.84, rotY: Math.PI / 2, recolorHex: 0xede5d8, roughness: 0.65 }],
+      // Cadeira real no home office (verde oliva personalidade!)
+      ['dining_chair_02', { x: 2.75, z: 5.52, targetH: 0.84, rotY: Math.PI, recolorHex: 0x627055, roughness: 0.75 }],
+      // Aparador clássico real na entrada (Freijó mel quente!)
+      ['ClassicConsole_01', { x: 3.15, z: 0.28, fit: [1.15, 0.82, 0.36], rotY: 0, recolorHex: 0xb06d38, roughness: 0.45 }],
+      // Daybed / Cama solteiro real (creme claro + detalhes!)
+      ['vintage_day_bed', { x: 2.22, z: 3.68, fit: [0.88, 0.90, 1.90], rotY: 0, recolorHex: 0xebe3d6, roughness: 0.82 }],
+      // Plantas reais na sala e sacada
+      ['potted_plant_04', { x: 7.85, z: 0.40, targetH: 1.25 }],
+      ['potted_plant_02', { x: 8.65, z: 2.25, targetH: 0.95 }]
+    ];
+
+    (async () => {
+      let done = 0;
+      for (const [name, opts] of placements) {
+        try {
+          await placeModel(name, opts);
+        } catch (err) {
+          console.warn('Falha ao carregar', name, err);
+        }
+        done++;
+        loaderStatus.textContent = `Carregados ${done} de ${placements.length} móveis e decorações reais...`;
+      }
+      loaderBar.style.display = 'none';
+    })();
+
+    // ==========================================
+    // CONTROLES SUAVES
+    // ==========================================
+    const btnAO = document.getElementById('btn-ao');
+    btnAO.addEventListener('click', () => {
+      useAO = !useAO;
+      btnAO.classList.toggle('active', useAO);
+      btnAO.textContent = useAO ? 'Sombras Realistas (SSAO)' : 'Sombras Padrão';
+    });
+
+    let showCeil = true;
+    const btnCeil = document.getElementById('btn-ceil');
+    btnCeil.addEventListener('click', () => {
+      showCeil = !showCeil;
+      ceilingGroup.visible = (mode === 'walk') && showCeil;
+      btnCeil.textContent = showCeil ? 'Teto: Visível em 1ªP' : 'Teto: Oculto';
+    });
+
+    let mode = 'orbit', yaw = -Math.PI / 2, pitch = 0;
+    const btnOrbit = document.getElementById('btn-orbit');
+    const btnTop = document.getElementById('btn-top');
+    const btnWalk = document.getElementById('btn-walk');
+    const dpad = document.getElementById('dpad');
+    const modeDesc = document.getElementById('mode-desc');
+
+    function setMode(m) {
+      mode = m;
+      [btnOrbit, btnTop, btnWalk].forEach(b => b.classList.remove('active'));
+      dpad.style.display = m === 'walk' ? 'grid' : 'none';
+      controls.enabled = m !== 'walk';
+      ceilingGroup.visible = (m === 'walk') && showCeil;
+      if (m === 'orbit') {
+        btnOrbit.classList.add('active');
+        camera.position.set(4.5, 7.2, 9.2); controls.target.set(4.3, 0.8, 3.1);
+        modeDesc.textContent = '3D Livre: arraste para girar, scroll para zoom.';
+      } else if (m === 'top') {
+        btnTop.classList.add('active');
+        camera.position.set(4.5, 11.2, 3.25); controls.target.set(4.5, 0, 3.2);
+        modeDesc.textContent = 'Planta Baixa: circulação completa vista de cima.';
+      } else {
+        btnWalk.classList.add('active');
+        modeDesc.textContent = 'Passeio 1ª Pessoa: arraste para olhar; W A S D ou setas para andar.';
+      }
+    }
+
+    btnOrbit.addEventListener('click', () => setMode('orbit'));
+    btnTop.addEventListener('click', () => setMode('top'));
+    btnWalk.addEventListener('click', () => {
+      setMode('walk'); camera.position.set(4.8, 1.65, 1.35); yaw = Math.PI/2; pitch = 0;
+    });
+
+    const teleports = {
+      sacada:  { x: 7.4, z: 1.25, yaw: Math.PI / 2 },
+      sala:    { x: 1.9, z: 1.0, yaw: -Math.PI / 2 },
+      cozinha: { x: 0.95, z: 1.8, yaw: -Math.PI / 2 },
+      casal:   { x: 6.1, z: 3.3, yaw: Math.PI * 0.82 },
+      office:  { x: 3.2, z: 3.4, yaw: Math.PI },
+      bwc:     { x: 4.85, z: 3.3, yaw: Math.PI }
+    };
+    document.querySelectorAll('.tp-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tp = teleports[btn.dataset.tp];
+        setMode('walk'); camera.position.set(tp.x, 1.65, tp.z); yaw = tp.yaw; pitch = -0.05;
+      });
+    });
+
+    let dragging = false, lastX = 0, lastY = 0;
+    renderer.domElement.addEventListener('pointerdown', e => {
+      if (mode === 'walk') { dragging = true; lastX = e.clientX; lastY = e.clientY; }
+    });
+    window.addEventListener('pointerup', () => dragging = false);
+    window.addEventListener('pointermove', e => {
+      if (mode === 'walk' && dragging) {
+        yaw -= (e.clientX - lastX) * 0.005;
+        pitch = Math.max(-1.1, Math.min(1.1, pitch - (e.clientY - lastY) * 0.005));
+        lastX = e.clientX; lastY = e.clientY;
+      }
+    });
+
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    const bindBtn = (id, code) => {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', () => keys[code] = true);
+      el.addEventListener('pointerup', () => keys[code] = false);
+      el.addEventListener('pointerleave', () => keys[code] = false);
+    };
+    bindBtn('mv-fwd', 'KeyW'); bindBtn('mv-back', 'KeyS');
+    bindBtn('mv-left', 'KeyA'); bindBtn('mv-right', 'KeyD');
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1);
+      if (mode === 'walk') {
+        camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+        const speed = 2.2 * dt;
+        const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        const rgt = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        if (keys['KeyW'] || keys['ArrowUp']) camera.position.addScaledVector(fwd, speed);
+        if (keys['KeyS'] || keys['ArrowDown']) camera.position.addScaledVector(fwd, -speed);
+        if (keys['KeyD'] || keys['ArrowRight']) camera.position.addScaledVector(rgt, speed);
+        if (keys['KeyA'] || keys['ArrowLeft']) camera.position.addScaledVector(rgt, -speed);
+        camera.position.y = 1.65;
+      } else {
+        controls.update();
+      }
+      if (useAO) composer.render();
+      else renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
