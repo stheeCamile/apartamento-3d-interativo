@@ -31,10 +31,23 @@ export class ApartmentEngine3D {
 
     this.yaw = -Math.PI / 2;
     this.pitch = 0;
+    this.targetYaw = -Math.PI / 2;
+    this.targetPitch = 0;
+    this.walkVel = new THREE.Vector3();
     this.keys = {};
     this.draggingWalk = false;
     this.lastX = 0;
     this.lastY = 0;
+
+    // Performance & adaptive quality state
+    this.isCameraMoving = false;
+    this.lastMoveMs = 0;
+    this.mirrorDirty = true;
+    this._prevCamPos = new THREE.Vector3();
+    this._prevCamQuat = new THREE.Quaternion();
+    this.fps = 60;
+    this._fpsFrames = 0;
+    this._fpsLastTime = performance.now();
 
     this.modelCache = new Map();
     this.hdrCache = new Map();
@@ -67,13 +80,14 @@ export class ApartmentEngine3D {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: true
+      powerPreference: 'high-performance'
     });
     this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.container.appendChild(this.renderer.domElement);
@@ -114,35 +128,45 @@ export class ApartmentEngine3D {
   }
 
   _initPostProcessing() {
-    const w = this.container.clientWidth;
-    const h = this.container.clientHeight;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
     this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(w, h);
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    this.gtaoPass = new GTAOPass(this.scene, this.camera, w, h);
+    this.gtaoPass = new GTAOPass(this.scene, this.camera, Math.floor(w * 0.5), Math.floor(h * 0.5));
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.updateGtaoMaterial({
-      radius: 0.36,
+      radius: 0.34,
       distanceExponent: 1.5,
-      thickness: 1.2,
+      thickness: 1.1,
       scale: 1.0,
-      samples: 12
+      samples: 8
     });
     this.composer.addPass(this.gtaoPass);
 
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.55, 1.05);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.floor(w * 0.5), Math.floor(h * 0.5)), 0.16, 0.55, 1.05);
     this.composer.addPass(this.bloomPass);
 
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
   }
 
+  requestShadowUpdate() {
+    this.renderer.shadowMap.needsUpdate = true;
+    this.mirrorDirty = true;
+  }
+
   _initControls() {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(4.3, 0.8, 3.1);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.07;
+    this.controls.dampingFactor = 0.09;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.zoomSpeed = 1.1;
+    this.controls.panSpeed = 0.9;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
 
     this.transform = new TransformControls(this.camera, this.renderer.domElement);
@@ -150,6 +174,7 @@ export class ApartmentEngine3D {
     this.transform.showY = false;
     this.transform.addEventListener('dragging-changed', e => {
       this.controls.enabled = !e.value && this.mode !== 'walk';
+      if (!e.value) this.requestShadowUpdate();
     });
     this.transform.addEventListener('objectChange', () => {
       if (!this.selectedId) return;
@@ -163,6 +188,7 @@ export class ApartmentEngine3D {
         entry.data.rotY = Number(entry.group.rotation.y.toFixed(3));
       }
       if (this.selectionBox) this.selectionBox.update();
+      this.requestShadowUpdate();
       this.callbacks.onItemChanged?.(entry.data);
     });
     this.scene.add(this.transform);
@@ -178,9 +204,9 @@ export class ApartmentEngine3D {
     this.sunLight = new THREE.DirectionalLight(0xfff5e4, 1.75);
     this.sunLight.position.set(12, 14, 7);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
     this.sunLight.shadow.camera.left = -10;
     this.sunLight.shadow.camera.right = 14;
     this.sunLight.shadow.camera.top = 12;
@@ -211,10 +237,11 @@ export class ApartmentEngine3D {
 
     window.addEventListener('pointermove', e => {
       if (this.mode === 'walk' && this.draggingWalk) {
-        this.yaw -= (e.clientX - this.lastX) * 0.0048;
-        this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - (e.clientY - this.lastY) * 0.0048));
+        this.targetYaw -= (e.clientX - this.lastX) * 0.0046;
+        this.targetPitch = Math.max(-1.1, Math.min(1.1, this.targetPitch - (e.clientY - this.lastY) * 0.0046));
         this.lastX = e.clientX;
         this.lastY = e.clientY;
+        this.lastMoveMs = performance.now();
       }
     });
 
@@ -241,8 +268,8 @@ export class ApartmentEngine3D {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.gtaoPass.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    this.gtaoPass.setSize(Math.floor(w * 0.5), Math.floor(h * 0.5));
+    this.bloomPass.setSize(Math.floor(w * 0.5), Math.floor(h * 0.5));
   }
 
   setKeyState(code, active) {
@@ -284,6 +311,7 @@ export class ApartmentEngine3D {
     this.dynamicLights.ledAreas.forEach(l => (l.intensity = preset.ledLightIntensity));
 
     // Load HDRI asynchronously with cache
+    this.requestShadowUpdate();
     try {
       if (!this.hdrCache.has(preset.hdr)) {
         const tex = await this.rgbeLoader.loadAsync(preset.hdr);
@@ -293,6 +321,7 @@ export class ApartmentEngine3D {
       }
       if (this.lightingMode === preset.id) {
         this.scene.environment = this.hdrCache.get(preset.hdr);
+        this.mirrorDirty = true;
       }
     } catch (err) {
       console.warn('HDRI fallback to RoomEnvironment:', err);
@@ -303,6 +332,7 @@ export class ApartmentEngine3D {
   setPalette(paletteId) {
     if (this.project?.meta) this.project.meta.paletteId = paletteId;
     this.matLib.applyPalette(paletteId);
+    this.mirrorDirty = true;
   }
 
   setPostFX(enabled) {
@@ -343,7 +373,11 @@ export class ApartmentEngine3D {
     this.setMode('walk');
     this.camera.position.set(tp.x, 1.65, tp.z);
     this.yaw = tp.yaw ?? 0;
+    this.targetYaw = this.yaw;
     this.pitch = -0.04;
+    this.targetPitch = -0.04;
+    this.walkVel.set(0, 0, 0);
+    this.mirrorDirty = true;
   }
 
   // ==========================================
@@ -544,11 +578,19 @@ export class ApartmentEngine3D {
       if (this.useRealMirrors) {
         const reflector = new Reflector(new THREE.PlaneGeometry(mir.w, mir.h), {
           clipBias: 0.003,
-          textureWidth: 512,
-          textureHeight: 512,
+          textureWidth: 256,
+          textureHeight: 256,
           color: 0xd8dfe3
         });
         reflector.position.z = 0.005;
+        // Smart mirror throttle: 0 ms GPU cost while moving or idle; refreshes once when camera settles!
+        const origBeforeRender = reflector.onBeforeRender.bind(reflector);
+        reflector._needsInit = true;
+        reflector.onBeforeRender = (renderer, scene, camera, ...rest) => {
+          if (!reflector._needsInit && (this.isCameraMoving || !this.mirrorDirty)) return;
+          reflector._needsInit = false;
+          origBeforeRender(renderer, scene, camera, ...rest);
+        };
         g.add(reflector);
         this.reflectors.push(reflector);
       } else {
@@ -622,6 +664,7 @@ export class ApartmentEngine3D {
       done++;
       onProgress?.(done, items.length, item.label || item.model || 'Móvel');
     }));
+    this.requestShadowUpdate();
 
     // Ensure teleports exist
     if (!this.project.teleports || this.project.teleports.length === 0) {
@@ -686,6 +729,7 @@ export class ApartmentEngine3D {
     };
     this.project.items.push(item);
     await this._spawnItem(item);
+    this.requestShadowUpdate();
     this.setEditMode(true);
     this.selectItem(item.id);
     return item;
@@ -979,6 +1023,7 @@ export class ApartmentEngine3D {
     entry.group.rotation.y += deltaRad;
     entry.data.rotY = Number(entry.group.rotation.y.toFixed(3));
     if (this.selectionBox) this.selectionBox.update();
+    this.requestShadowUpdate();
     this.callbacks.onItemChanged?.(entry.data);
   }
 
@@ -990,6 +1035,7 @@ export class ApartmentEngine3D {
     entry.group.scale.setScalar(next);
     entry.data.scale = Number(next.toFixed(2));
     if (this.selectionBox) this.selectionBox.update();
+    this.requestShadowUpdate();
     this.callbacks.onItemChanged?.(entry.data);
   }
 
@@ -1009,6 +1055,7 @@ export class ApartmentEngine3D {
         }
       }
     });
+    this.mirrorDirty = true;
     this.callbacks.onItemChanged?.(entry.data);
   }
 
@@ -1021,17 +1068,26 @@ export class ApartmentEngine3D {
       this.itemsGroup.remove(entry.group);
       this.selectableMap.delete(id);
       this.project.items = this.project.items.filter(i => i.id !== id);
+      this.requestShadowUpdate();
     }
   }
 
   capturePhoto() {
     const prevSelected = this.selectedId;
     if (prevSelected) this.selectItem(null);
+    this.isCameraMoving = false;
+    this.mirrorDirty = true;
+    this.renderer.shadowMap.needsUpdate = true;
 
-    if (this.usePostFX) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    if (this.usePostFX) {
+      this.gtaoPass.enabled = true;
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     const dataUrl = this.renderer.domElement.toDataURL('image/png');
+    this.mirrorDirty = false;
     if (prevSelected) this.selectItem(prevSelected);
 
     const link = document.createElement('a');
@@ -1041,29 +1097,77 @@ export class ApartmentEngine3D {
   }
 
   // ==========================================
-  // RENDER LOOP
+  // RENDER LOOP (60 FPS ADAPTIVE)
   // ==========================================
   _startLoop() {
     const clock = new THREE.Clock();
+    const fwd = new THREE.Vector3();
+    const rgt = new THREE.Vector3();
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const desiredVel = new THREE.Vector3();
+
     const animate = () => {
       requestAnimationFrame(animate);
-      const dt = Math.min(clock.getDelta(), 0.1);
+      const dt = Math.min(clock.getDelta(), 0.08);
+      const now = performance.now();
+
       if (this.mode === 'walk') {
+        // Smooth damped look rotation
+        const lookAlpha = 1 - Math.exp(-18 * dt);
+        this.yaw += (this.targetYaw - this.yaw) * lookAlpha;
+        this.pitch += (this.targetPitch - this.pitch) * lookAlpha;
         this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
-        const speed = 2.3 * dt;
-        const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
-        const rgt = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
-        if (this.keys['KeyW'] || this.keys['ArrowUp']) this.camera.position.addScaledVector(fwd, speed);
-        if (this.keys['KeyS'] || this.keys['ArrowDown']) this.camera.position.addScaledVector(fwd, -speed);
-        if (this.keys['KeyD'] || this.keys['ArrowRight']) this.camera.position.addScaledVector(rgt, speed);
-        if (this.keys['KeyA'] || this.keys['ArrowLeft']) this.camera.position.addScaledVector(rgt, -speed);
+
+        // Smooth damped WASD movement
+        fwd.set(0, 0, -1).applyAxisAngle(upAxis, this.yaw);
+        rgt.set(1, 0, 0).applyAxisAngle(upAxis, this.yaw);
+        desiredVel.set(0, 0, 0);
+        if (this.keys['KeyW'] || this.keys['ArrowUp']) desiredVel.add(fwd);
+        if (this.keys['KeyS'] || this.keys['ArrowDown']) desiredVel.sub(fwd);
+        if (this.keys['KeyD'] || this.keys['ArrowRight']) desiredVel.add(rgt);
+        if (this.keys['KeyA'] || this.keys['ArrowLeft']) desiredVel.sub(rgt);
+        if (desiredVel.lengthSq() > 0) desiredVel.normalize().multiplyScalar(2.6);
+
+        const moveAlpha = 1 - Math.exp(-12 * dt);
+        this.walkVel.lerp(desiredVel, moveAlpha);
+        if (this.walkVel.lengthSq() > 0.0001) {
+          this.camera.position.addScaledVector(this.walkVel, dt);
+        }
         this.camera.position.y = 1.65;
       } else {
         this.controls.update();
       }
 
-      if (this.usePostFX) this.composer.render();
-      else this.renderer.render(this.scene, this.camera);
+      // Detect camera motion for adaptive 60 FPS rendering
+      const posDelta = this.camera.position.distanceToSquared(this._prevCamPos);
+      const quatDelta = 1 - Math.abs(this.camera.quaternion.dot(this._prevCamQuat));
+      const activelyMoving = posDelta > 1e-6 || quatDelta > 1e-6 || this.draggingWalk;
+      if (activelyMoving) {
+        this.lastMoveMs = now;
+        this._prevCamPos.copy(this.camera.position);
+        this._prevCamQuat.copy(this.camera.quaternion);
+        this.mirrorDirty = true;
+      }
+      this.isCameraMoving = activelyMoving || (now - this.lastMoveMs < 180);
+
+      // Render: direct fast WebGL while moving; full GTAO+Bloom+Reflector refresh once settled!
+      const didRefreshMirrors = !this.isCameraMoving && this.mirrorDirty;
+      if (!this.usePostFX || this.isCameraMoving) {
+        this.renderer.render(this.scene, this.camera);
+      } else {
+        this.gtaoPass.enabled = true;
+        this.composer.render();
+      }
+      if (didRefreshMirrors) this.mirrorDirty = false;
+
+      // Track FPS
+      this._fpsFrames++;
+      if (now - this._fpsLastTime >= 500) {
+        this.fps = Math.round((this._fpsFrames * 1000) / (now - this._fpsLastTime));
+        this._fpsFrames = 0;
+        this._fpsLastTime = now;
+        this.callbacks.onFps?.(this.fps);
+      }
     };
     animate();
   }

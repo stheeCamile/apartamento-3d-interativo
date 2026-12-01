@@ -27,6 +27,7 @@ const engine = new ApartmentEngine3D($('canvas-container'), {
   onSelectItem: item => updateInspector(item),
   onItemChanged: item => updateInspector(item)
 });
+window.__studioEngine = engine;
 
 const floorplan2D = new Floorplan2DEditor($('floorplan-canvas'), counts => {
   $('ed-counts').textContent = `${counts.walls} paredes · ${counts.rooms} cômodos · ${counts.doors} portas · ${counts.windows} janelas`;

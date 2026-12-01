@@ -100,14 +100,14 @@ export function createMaterialLibrary(paletteId = 'classico-freijo') {
     brass: new THREE.MeshStandardMaterial({ color: c.metal, roughness: 0.20, metalness: 0.90 }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xdce0e5, roughness: 0.14, metalness: 0.94 }),
     glass: new THREE.MeshPhysicalMaterial({
-      color: 0xe6f2f5,
+      color: 0xdff0f5,
       transparent: true,
-      opacity: 0.32,
-      roughness: 0.04,
-      metalness: 0.05,
-      transmission: 0.75,
-      ior: 1.5,
-      thickness: 0.03
+      opacity: 0.24,
+      roughness: 0.05,
+      metalness: 0.12,
+      reflectivity: 0.95,
+      envMapIntensity: 1.6,
+      depthWrite: false
     }),
     mirrorFallback: new THREE.MeshStandardMaterial({ color: 0xeaf0f2, roughness: 0.02, metalness: 0.98 }),
     screen: new THREE.MeshPhysicalMaterial({ color: 0x0d0e11, roughness: 0.08, metalness: 0.25, clearcoat: 0.8, clearcoatRoughness: 0.08 }),
