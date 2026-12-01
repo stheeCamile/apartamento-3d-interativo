@@ -63,6 +63,25 @@ PREFERÊNCIAS DO USUÁRIO:
 Analise a imagem da planta baixa anexada e retorne APENAS o JSON pronto para importar no Estúdio 3D.`;
 }
 
+async function discoverAvailableFlashModel(apiKey) {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models = (data.models || [])
+      .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map(m => (m.name || '').replace(/^models\//, ''))
+      .filter(name => /^gemini-.*flash/i.test(name) && !/tts|audio|live|thinking|image/i.test(name));
+    // Prefer newest version numbers first (descending)
+    models.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return models;
+  } catch {
+    return [];
+  }
+}
+
 export async function analyzeFloorplanWithGemini({ apiKey, imageBase64, mimeType, briefing, paletteId }) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Informe sua chave gratuita da API do Google Gemini para leitura automática.');
@@ -71,8 +90,7 @@ export async function analyzeFloorplanWithGemini({ apiKey, imageBase64, mimeType
     throw new Error('Envie primeiro uma imagem da planta baixa (PNG, JPG ou WebP).');
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-
+  const cleanKey = apiKey.trim();
   const userPrompt = `Analise esta planta baixa arquitetônica e gere o JSON 3D completo com medidas reais em metros, paredes, portas, janelas, pisos, móveis ergonômicos e teletransportes.
 Paleta desejada (meta.paletteId): "${paletteId || 'classico-freijo'}".
 Preferências do cliente: ${briefing || 'Layout completo, acolhedor, boa circulação, sofá, mesa de jantar, camas, guarda-roupas, cozinha e banheiro.'}`;
@@ -100,31 +118,58 @@ Preferências do cliente: ${briefing || 'Layout completo, acolhedor, boa circula
     }
   };
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
+  const tried = new Set();
+  const candidates = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash'];
+  let lastError = 'Não foi possível conectar à API Gemini.';
 
-  if (!res.ok) {
-    const errText = await res.text();
-    let msg = `Erro HTTP ${res.status} na API Gemini.`;
-    try {
-      const parsed = JSON.parse(errText);
-      if (parsed.error?.message) msg = parsed.error.message;
-    } catch {}
-    throw new Error(msg);
+  for (let pass = 0; pass < 2; pass++) {
+    for (const modelName of candidates) {
+      if (tried.has(modelName)) continue;
+      tried.add(modelName);
+
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          throw new Error('A IA não retornou conteúdo JSON. Tente novamente com uma imagem mais nítida da planta.');
+        }
+        const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const json = JSON.parse(cleaned);
+        return normalizeProjectJson(json, paletteId);
+      }
+
+      const errText = await res.text();
+      let msg = `Erro HTTP ${res.status} (${modelName}).`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed.error?.message) msg = parsed.error.message;
+      } catch {}
+      lastError = msg;
+
+      // If key is invalid / quota / permission error, stop immediately
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        throw new Error(msg);
+      }
+      // If 404 or model deprecated/unavailable, try next model candidate
+    }
+
+    // Pass 1 failed on hardcoded models -> dynamically discover available Gemini Flash models for this key!
+    if (pass === 0) {
+      const discovered = await discoverAvailableFlashModel(cleanKey);
+      discovered.forEach(m => {
+        if (!candidates.includes(m)) candidates.push(m);
+      });
+    }
   }
 
-  const data = await res.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error('A IA não retornou conteúdo JSON. Tente novamente com uma imagem mais nítida da planta.');
-  }
-
-  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-  const json = JSON.parse(cleaned);
-  return normalizeProjectJson(json, paletteId);
+  throw new Error(lastError);
 }
 
 export function normalizeProjectJson(raw, fallbackPalette = 'classico-freijo') {

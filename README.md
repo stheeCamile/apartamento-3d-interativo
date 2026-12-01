@@ -114,7 +114,7 @@ apartamento-3d-interativo/
 │   │   ├── materials.js                 # Materiais físicos PBR (clearcoat, sheen, transmission)
 │   │   └── scene3d.js                   # Motor 3D paramétrico (HDRI, Reflector, GTAO, Bloom, TransformControls)
 │   └── studio/
-│       ├── aiVision.js                  # Integração Gemini 2.5 Flash Vision + normalizador de geometria
+│       ├── aiVision.js                  # Integração Gemini Vision (gemini-3.8-flash + auto-descoberta) + normalizador de geometria
 │       └── floorplan2d.js               # Editor 2D interativo sobre imagem da planta + calibração de escala
 ├── assets/
 │   └── preview-3d.png                   # Preview real do Estúdio 3D
