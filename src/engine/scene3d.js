@@ -195,6 +195,15 @@ export class ApartmentEngine3D {
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
+    this.floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this.dragState = {
+      active: false,
+      itemId: null,
+      offset: new THREE.Vector3(),
+      moved: false
+    };
+    this.hoverBox = null;
+    this.hoveredId = null;
   }
 
   _initBaseLights() {
@@ -216,24 +225,65 @@ export class ApartmentEngine3D {
 
   _initEvents() {
     const dom = this.renderer.domElement;
-    let pointerDownPos = { x: 0, y: 0 };
+
+    const getFloorPoint = e => {
+      const rect = dom.getBoundingClientRect();
+      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const pt = new THREE.Vector3();
+      return this.raycaster.ray.intersectPlane(this.floorPlane, pt) ? pt : null;
+    };
+
+    const pickItemId = e => {
+      const rect = dom.getBoundingClientRect();
+      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObjects(this.itemsGroup.children, true);
+      if (hits.length === 0) return null;
+      let cur = hits[0].object;
+      while (cur && !cur.userData.itemId && cur.parent) {
+        cur = cur.parent;
+      }
+      return cur?.userData?.itemId || null;
+    };
 
     dom.addEventListener('pointerdown', e => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
+      if (e.button !== 0) return;
+
       if (this.mode === 'walk') {
         this.draggingWalk = true;
         this.lastX = e.clientX;
         this.lastY = e.clientY;
+        return;
       }
-    });
 
-    window.addEventListener('pointerup', e => {
-      this.draggingWalk = false;
-      const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
-      if (this.editMode && dist < 5 && e.target === dom) {
-        this._handlePick(e);
+      if (this.editMode) {
+        const hitId = pickItemId(e);
+        if (hitId) {
+          e.stopImmediatePropagation();
+          this.selectItem(hitId);
+          const entry = this.selectableMap.get(hitId);
+          const floorPt = getFloorPoint(e);
+          if (entry && floorPt) {
+            this.dragState.active = true;
+            this.dragState.itemId = hitId;
+            this.dragState.moved = false;
+            this.dragState.offset.set(
+              entry.group.position.x - floorPt.x,
+              0,
+              entry.group.position.z - floorPt.z
+            );
+            this.controls.enabled = false;
+            dom.style.cursor = 'grabbing';
+          }
+        } else {
+          // Clicked empty space: allow OrbitControls to orbit, or deselect on clean click
+          this._emptyDownPos = { x: e.clientX, y: e.clientY };
+        }
       }
-    });
+    }, { capture: true });
 
     window.addEventListener('pointermove', e => {
       if (this.mode === 'walk' && this.draggingWalk) {
@@ -242,7 +292,57 @@ export class ApartmentEngine3D {
         this.lastX = e.clientX;
         this.lastY = e.clientY;
         this.lastMoveMs = performance.now();
+        return;
       }
+
+      if (this.editMode && this.dragState.active) {
+        const entry = this.selectableMap.get(this.dragState.itemId);
+        const floorPt = getFloorPoint(e);
+        if (entry && floorPt) {
+          const nx = Math.round((floorPt.x + this.dragState.offset.x) * 20) / 20;
+          const nz = Math.round((floorPt.z + this.dragState.offset.z) * 20) / 20;
+          entry.group.position.x = nx;
+          entry.group.position.z = nz;
+          entry.data.x = Number(nx.toFixed(2));
+          entry.data.z = Number(nz.toFixed(2));
+          this.dragState.moved = true;
+          this.lastMoveMs = performance.now();
+          if (this.selectionBox) this.selectionBox.update();
+          this.callbacks.onItemChanged?.(entry.data);
+        }
+        return;
+      }
+
+      // Hover feedback in edit mode
+      if (this.editMode && e.target === dom && !this.transform.dragging) {
+        const hid = pickItemId(e);
+        if (hid !== this.hoveredId) {
+          this.hoveredId = hid;
+          this._updateHoverBox(hid);
+          dom.style.cursor = hid ? 'move' : 'grab';
+        }
+      }
+    });
+
+    window.addEventListener('pointerup', e => {
+      this.draggingWalk = false;
+
+      if (this.dragState.active) {
+        this.dragState.active = false;
+        this.dragState.itemId = null;
+        this.controls.enabled = this.mode !== 'walk';
+        dom.style.cursor = this.editMode ? 'move' : 'grab';
+        if (this.dragState.moved) this.requestShadowUpdate();
+        return;
+      }
+
+      if (this.editMode && this._emptyDownPos && e.target === dom) {
+        const dist = Math.hypot(e.clientX - this._emptyDownPos.x, e.clientY - this._emptyDownPos.y);
+        if (dist < 5 && !this.transform.dragging) {
+          this.selectItem(null);
+        }
+      }
+      this._emptyDownPos = null;
     });
 
     window.addEventListener('keydown', e => {
@@ -259,6 +359,18 @@ export class ApartmentEngine3D {
     });
 
     window.addEventListener('resize', () => this.resize());
+  }
+
+  _updateHoverBox(id) {
+    if (this.hoverBox) {
+      this.scene.remove(this.hoverBox);
+      this.hoverBox.dispose();
+      this.hoverBox = null;
+    }
+    if (!id || id === this.selectedId || !this.selectableMap.has(id)) return;
+    const entry = this.selectableMap.get(id);
+    this.hoverBox = new THREE.BoxHelper(entry.group, 0xd4ae62);
+    this.scene.add(this.hoverBox);
   }
 
   resize() {
@@ -346,8 +458,16 @@ export class ApartmentEngine3D {
 
   setEditMode(enabled) {
     this.editMode = enabled;
-    if (!enabled) this.selectItem(null);
+    if (enabled && this.mode === 'walk') {
+      this.setMode('orbit');
+    }
+    if (!enabled) {
+      this.selectItem(null);
+      this._updateHoverBox(null);
+      this.hoveredId = null;
+    }
     this.renderer.domElement.style.cursor = enabled ? 'pointer' : 'grab';
+    this.callbacks.onEditModeChange?.(this.editMode, this.mode);
   }
 
   // ==========================================
@@ -997,9 +1117,9 @@ export class ApartmentEngine3D {
     }
 
     const entry = this.selectableMap.get(id);
-    this.transform.attach(entry.group);
     this.selectionBox = new THREE.BoxHelper(entry.group, 0xb58c5a);
     this.scene.add(this.selectionBox);
+    this._updateHoverBox(null);
     this.callbacks.onSelectItem?.(entry.data);
   }
 
@@ -1014,6 +1134,36 @@ export class ApartmentEngine3D {
       this.transform.showY = true;
       this.transform.showZ = false;
     }
+  }
+
+  nudgeSelected(dx, dz) {
+    if (!this.selectedId) return;
+    const entry = this.selectableMap.get(this.selectedId);
+    if (!entry) return;
+    entry.group.position.x = Number((entry.group.position.x + dx).toFixed(2));
+    entry.group.position.z = Number((entry.group.position.z + dz).toFixed(2));
+    entry.data.x = entry.group.position.x;
+    entry.data.z = entry.group.position.z;
+    if (this.selectionBox) this.selectionBox.update();
+    this.requestShadowUpdate();
+    this.callbacks.onItemChanged?.(entry.data);
+  }
+
+  async duplicateSelected() {
+    if (!this.selectedId) return null;
+    const entry = this.selectableMap.get(this.selectedId);
+    if (!entry) return null;
+    const clone = {
+      ...structuredClone(entry.data),
+      id: 'item-' + Date.now().toString(36),
+      x: Number((entry.data.x + 0.45).toFixed(2)),
+      z: Number((entry.data.z + 0.45).toFixed(2))
+    };
+    this.project.items.push(clone);
+    await this._spawnItem(clone);
+    this.requestShadowUpdate();
+    this.selectItem(clone.id);
+    return clone;
   }
 
   rotateSelected(deltaRad) {

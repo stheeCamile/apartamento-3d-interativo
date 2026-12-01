@@ -73,12 +73,19 @@
   <!-- Barra Flutuante do Móvel Selecionado -->
   <div class="inspector-bar" id="inspector-bar">
     <span class="inspector-title" id="sel-label">Móvel</span>
-    <button id="btn-sel-move" class="sm active">✥ Mover</button>
+    <div style="display:flex;gap:3px;">
+      <button id="btn-sel-left" class="sm" title="Mover Esquerda">◀</button>
+      <button id="btn-sel-up" class="sm" title="Mover Fundo">▲</button>
+      <button id="btn-sel-down" class="sm" title="Mover Frente">▼</button>
+      <button id="btn-sel-right" class="sm" title="Mover Direita">▶</button>
+    </div>
     <button id="btn-sel-rot" class="sm">↻ Girar 45°</button>
-    <button id="btn-sel-smaller" class="sm">－</button>
-    <button id="btn-sel-bigger" class="sm">＋</button>
+    <button id="btn-sel-smaller" class="sm" title="Diminuir">－</button>
+    <button id="btn-sel-bigger" class="sm" title="Aumentar">＋</button>
     <div class="inspector-swatches" id="sel-swatches"></div>
+    <button id="btn-sel-dup" class="sm" title="Duplicar móvel">📋 Duplicar</button>
     <button id="btn-sel-delete" class="sm danger">🗑️ Remover</button>
+    <button id="btn-sel-close" class="sm" title="Fechar seleção">✕</button>
   </div>
 
   <!-- D-Pad Passeio 1ª Pessoa -->

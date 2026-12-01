@@ -25,7 +25,11 @@ function showToast(msg) {
 // ==========================================
 const engine = new ApartmentEngine3D($('canvas-container'), {
   onSelectItem: item => updateInspector(item),
-  onItemChanged: item => updateInspector(item)
+  onItemChanged: item => updateInspector(item),
+  onEditModeChange: (enabled, camMode) => {
+    $('btn-edit-mode').classList.toggle('active', enabled);
+    updateCameraModeButtons(camMode);
+  }
 });
 window.__studioEngine = engine;
 
@@ -166,17 +170,22 @@ function updateInspector(item) {
   bar.classList.add('open');
 }
 
-$('btn-sel-move').addEventListener('click', () => {
-  engine.setTransformMode('translate');
-  $('btn-sel-move').classList.add('active');
-});
+$('btn-sel-left').addEventListener('click', () => engine.nudgeSelected(-0.15, 0));
+$('btn-sel-right').addEventListener('click', () => engine.nudgeSelected(0.15, 0));
+$('btn-sel-up').addEventListener('click', () => engine.nudgeSelected(0, -0.15));
+$('btn-sel-down').addEventListener('click', () => engine.nudgeSelected(0, 0.15));
 $('btn-sel-rot').addEventListener('click', () => engine.rotateSelected(Math.PI / 4));
 $('btn-sel-smaller').addEventListener('click', () => engine.scaleSelected(0.92));
 $('btn-sel-bigger').addEventListener('click', () => engine.scaleSelected(1.08));
+$('btn-sel-dup').addEventListener('click', async () => {
+  await engine.duplicateSelected();
+  showToast('📋 Móvel duplicado! Arraste para posicionar.');
+});
 $('btn-sel-delete').addEventListener('click', () => {
   engine.deleteSelected();
   showToast('Móvel removido');
 });
+$('btn-sel-close').addEventListener('click', () => engine.selectItem(null));
 
 // ==========================================
 // 4. MAIN HUD & CAMERA CONTROLS
@@ -237,12 +246,10 @@ $('btn-close-drawer').addEventListener('click', () => {
   $('btn-toggle-drawer').classList.remove('active');
 });
 
-let editActive = false;
 $('btn-edit-mode').addEventListener('click', () => {
-  editActive = !editActive;
-  engine.setEditMode(editActive);
-  $('btn-edit-mode').classList.toggle('active', editActive);
-  showToast(editActive ? 'Modo Edição ativo: clique em qualquer móvel no 3D!' : 'Modo Edição desativado');
+  const next = !engine.editMode;
+  engine.setEditMode(next);
+  showToast(next ? '✏️ Modo Edição ativo: clique e arraste qualquer móvel no 3D!' : 'Modo Edição desativado');
 });
 
 $('btn-photo').addEventListener('click', () => {
