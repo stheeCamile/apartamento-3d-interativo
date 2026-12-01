@@ -44,8 +44,7 @@ export function createAp205Preset() {
     ],
     curtains: [
       { x: 8.05, z: 1.25, w: 0.72, h: 2.52, rotY: Math.PI / 2 },
-      { x: 2.65, z: 6.24, w: 1.48, h: 2.52, rotY: 0 },
-      { x: 6.87, z: 6.24, w: 1.15, h: 2.52, rotY: 0 }
+      { x: 2.65, z: 6.24, w: 1.48, h: 2.52, rotY: 0 }
     ],
     ceilingLeds: [
       { x: 6.6, z: 1.25, w: 2.4, d: 0.035 },
