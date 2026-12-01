@@ -73,9 +73,18 @@ async function discoverAvailableFlashModel(apiKey) {
     const models = (data.models || [])
       .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
       .map(m => (m.name || '').replace(/^models\//, ''))
-      .filter(name => /^gemini-.*flash/i.test(name) && !/tts|audio|live|thinking|image/i.test(name));
-    // Prefer newest version numbers first (descending)
-    models.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      .filter(name =>
+        /^gemini-\d/i.test(name) &&
+        /flash/i.test(name) &&
+        !/omni|tts|audio|live|thinking|image|robotics|computer-use|embedding/i.test(name)
+      );
+    // Prefer flash-lite / standard numeric flash versions (newest first)
+    models.sort((a, b) => {
+      const aLite = a.includes('lite') ? 0 : 1;
+      const bLite = b.includes('lite') ? 0 : 1;
+      if (aLite !== bLite) return b.localeCompare(a, undefined, { numeric: true });
+      return b.localeCompare(a, undefined, { numeric: true });
+    });
     return models;
   } catch {
     return [];
@@ -119,8 +128,15 @@ Preferências do cliente: ${briefing || 'Layout completo, acolhedor, boa circula
   };
 
   const tried = new Set();
-  const candidates = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash'];
+  const candidates = [
+    'gemini-3.8-flash',
+    'gemini-3.8-flash-lite',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-lite'
+  ];
   let lastError = 'Não foi possível conectar à API Gemini.';
+  let sawQuotaZero = false;
 
   for (let pass = 0; pass < 2; pass++) {
     for (const modelName of candidates) {
@@ -153,14 +169,17 @@ Preferências do cliente: ${briefing || 'Layout completo, acolhedor, boa circula
       } catch {}
       lastError = msg;
 
-      // If key is invalid / quota / permission error, stop immediately
-      if (res.status === 401 || res.status === 403 || res.status === 429) {
+      // Invalid API key or forbidden -> stop immediately
+      if (res.status === 401 || res.status === 403) {
         throw new Error(msg);
       }
-      // If 404 or model deprecated/unavailable, try next model candidate
+      // 429 (quota limit: 0 on this specific model) or 404 -> keep trying other available models!
+      if (res.status === 429) {
+        sawQuotaZero = true;
+      }
     }
 
-    // Pass 1 failed on hardcoded models -> dynamically discover available Gemini Flash models for this key!
+    // Pass 1 failed -> dynamically discover other Gemini Flash models available on this key
     if (pass === 0) {
       const discovered = await discoverAvailableFlashModel(cleanKey);
       discovered.forEach(m => {
@@ -169,6 +188,12 @@ Preferências do cliente: ${briefing || 'Layout completo, acolhedor, boa circula
     }
   }
 
+  if (sawQuotaZero) {
+    throw new Error(
+      'Sua chave do Google AI Studio está sem cota gratuita disponível (limit: 0) nos modelos testados. ' +
+      'Você pode usar 100% grátis clicando em "📋 Copiar Prompt JSON para IA" (cole no Gemini/ChatGPT/Antigravity com sua planta e traga o JSON para a aba 3. Importar JSON) ou usar o Editor 2D na aba 2!'
+    );
+  }
   throw new Error(lastError);
 }
 
