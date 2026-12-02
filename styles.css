@@ -29,15 +29,32 @@ body {
 #labels-overlay {
   position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 12;
 }
+#measure-svg {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
 .dim-tag {
   position: absolute; transform: translate(-50%, -50%);
   padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
-  white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  border: 1px solid rgba(212, 174, 98, 0.75);
+  white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(212, 174, 98, 0.8);
 }
 .dim-tag.wall { background: rgba(47, 38, 30, 0.88); color: #fffcf7; font-size: 10.5px; }
 .dim-tag.room { background: rgba(148, 108, 60, 0.92); color: #ffffff; font-size: 11px; }
-.dim-tag.tape { background: rgba(184, 58, 46, 0.95); color: #ffffff; font-size: 12px; border-color: #ffffff; padding: 3px 9px; }
+.dim-tag.item-dim {
+  background: rgba(34, 28, 22, 0.94); color: #ffe7b8; font-size: 11.5px;
+  border-color: #d4ae62; padding: 3px 8px;
+}
+.dim-tag.tape {
+  background: rgba(184, 58, 46, 0.96); color: #ffffff; font-size: 12.5px;
+  border: 1.5px solid #ffffff; padding: 4px 10px;
+}
+.tape-pin-badge {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 24px; height: 24px; border-radius: 50%;
+  background: #d93829; color: #ffffff; font-size: 11.5px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center;
+  border: 2.5px solid #ffffff; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
 
 /* Loader */
 #loader-bar {

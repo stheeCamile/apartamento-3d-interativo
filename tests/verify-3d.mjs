@@ -148,10 +148,23 @@ try {
   await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(SHOTS_DIR, '05-sala-noite.png') });
 
-  // 6. Test Edit Mode + Exact L x A x P Dimensions in Inspector
+  // 6. Test Quick Click on Furniture (even WITHOUT Edit Mode) -> shows L/P/A badges directly on the 3D furniture!
   await page.getByRole('button', { name: '☀️ Manhã' }).click();
+  await page.getByRole('button', { name: '3D Livre' }).click();
+  await page.waitForTimeout(350);
+  // Click directly on the single bed in the bedroom without enabling Edit Mode
+  await page.mouse.click(430, 415);
+  await page.waitForSelector('#inspector-bar.open', { timeout: 3000 });
+  const itemDimBadges = await page.locator('#labels-overlay .dim-tag.item-dim').count();
+  if (itemDimBadges < 4) {
+    throw new Error(`Esperava 4 etiquetas L/P/A no móvel clicado, encontrou ${itemDimBadges}`);
+  }
+  await page.screenshot({ path: path.join(SHOTS_DIR, '09-movel-medidas.png') });
+  console.log(`✅ Clique direto no móvel exibiu ${itemDimBadges} etiquetas L/A/P no 3D!`);
+
+  // Now test Edit Mode + Exact L x A x P Dimensions in Inspector
   await page.getByRole('button', { name: '✏️ Editar Móveis' }).click();
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(200);
   await page.evaluate(() => {
     window.__studioEngine.selectItem('cama-solteiro');
   });
@@ -181,7 +194,7 @@ try {
   }
   console.log(`✅ Editar Móveis + Medidas Exatas verificado (${newDims.w}×${newDims.h}×${newDims.d} m)`);
 
-  // 7. Test Cotas 3D + Medidas Drawer (Paredes/Cômodos) + Trena 3D
+  // 7. Test Cotas 3D + Medidas Drawer (Paredes/Cômodos) + Trena 3D (Pins A/B + SVG Line)
   await page.click('#btn-sel-close');
   await page.click('#btn-cotas');
   await page.waitForTimeout(350);
@@ -194,6 +207,8 @@ try {
   }
   await page.screenshot({ path: path.join(SHOTS_DIR, '07-cotas-3d.png') });
 
+  // Turn off Cotas 3D briefly so Trena screenshot is crystal clear
+  await page.click('#btn-cotas');
   await page.click('#btn-toggle-measures');
   await page.waitForSelector('#measures-drawer.open', { timeout: 3000 });
   const wallsListed = await page.locator('#m-walls-list .m-row').count();
@@ -201,19 +216,25 @@ try {
   if (wallsListed < 10 || roomsListed < 5) {
     throw new Error(`Lista de medidas incompleta: ${roomsListed} cômodos, ${wallsListed} paredes`);
   }
-  // Test switching to Trena 3D tab and measuring 2 points
+  // Test switching to Trena 3D tab and measuring 2 points with live preview + pins A & B + SVG line
   await page.click('.m-tab[data-mtab="mtab-tape"]');
   await page.click('#btn-tape-toggle');
-  await page.mouse.click(560, 360);
+  await page.mouse.click(540, 390);
   await page.waitForTimeout(150);
-  await page.mouse.click(740, 380);
+  const pinACount = await page.locator('#labels-overlay .tape-pin-badge').count();
+  if (pinACount !== 1) throw new Error(`Pino A não apareceu na Trena: ${pinACount}`);
+  await page.mouse.move(740, 410);
+  await page.waitForTimeout(120);
+  await page.mouse.click(740, 410);
   await page.waitForTimeout(350);
+  const pinCount = await page.locator('#labels-overlay .tape-pin-badge').count();
+  const svgLines = await page.locator('#measure-svg line').count();
   const tapeText = await page.locator('#tape-readout').textContent();
-  if (!tapeText || !tapeText.includes('cm')) {
-    throw new Error(`Trena 3D não calculou distância: ${tapeText}`);
+  if (pinCount !== 2 || svgLines < 2 || !tapeText?.includes('cm')) {
+    throw new Error(`Trena incompleta: pins=${pinCount}, svgLines=${svgLines}, text=${tapeText}`);
   }
   await page.screenshot({ path: path.join(SHOTS_DIR, '08-medidas-trena.png') });
-  console.log(`✅ Cotas 3D (${cotasInfo.count} etiquetas) + Painel Medidas (${roomsListed} cômodos, ${wallsListed} paredes) + Trena (${tapeText.trim()})`);
+  console.log(`✅ Trena 3D verificada (Pinos A+B=${pinCount}, Linhas SVG=${svgLines}, Dist=${tapeText.trim()})`);
   await page.click('#btn-close-measures');
 
   // 8. Test Studio Modal + 2D Editor

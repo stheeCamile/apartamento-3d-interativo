@@ -129,8 +129,12 @@ export class ApartmentEngine3D {
     this.ceilingGroup.visible = false;
     this.dimensionsGroup.visible = false;
     this.measurePoints = [];
+    this.measurePreviewPt = null;
     this.labelsOverlay = document.getElementById('labels-overlay');
+    this.measureSvg = document.getElementById('measure-svg');
     this.dimLabels = []; // { pos: THREE.Vector3, el: HTMLElement }
+    this.selectedDimLabels = []; // { pos: THREE.Vector3, el: HTMLElement }
+    this.tapePinLabels = []; // { pos: THREE.Vector3, el: HTMLElement }
     this.tapeLabel = null; // { pos: THREE.Vector3, el: HTMLElement }
 
     // Ground exterior subtle plane (horizon)
@@ -305,6 +309,9 @@ export class ApartmentEngine3D {
           // Clicked empty space: allow OrbitControls to orbit, or deselect on clean click
           this._emptyDownPos = { x: e.clientX, y: e.clientY };
         }
+      } else {
+        // Even outside Edit Mode: clean click on any furniture shows its L x A x P dimensions!
+        this._quickClickDown = { x: e.clientX, y: e.clientY };
       }
     }, { capture: true });
 
@@ -315,6 +322,15 @@ export class ApartmentEngine3D {
         this.lastX = e.clientX;
         this.lastY = e.clientY;
         this.lastMoveMs = performance.now();
+        return;
+      }
+
+      if (this.measureMode && this.measurePoints.length === 1 && e.target === dom) {
+        const pt = this._pickAnyPoint(e);
+        if (pt) {
+          this.measurePreviewPt = pt;
+          this._updateProjectedLabels();
+        }
         return;
       }
 
@@ -331,6 +347,7 @@ export class ApartmentEngine3D {
           this.dragState.moved = true;
           this.lastMoveMs = performance.now();
           if (this.selectionBox) this.selectionBox.update();
+          this._refreshSelectedDimLabels();
           this.callbacks.onItemChanged?.(entry.data);
         }
         return;
@@ -366,6 +383,15 @@ export class ApartmentEngine3D {
         }
       }
       this._emptyDownPos = null;
+
+      if (!this.editMode && !this.measureMode && this.mode !== 'walk' && this._quickClickDown && e.target === dom) {
+        const dist = Math.hypot(e.clientX - this._quickClickDown.x, e.clientY - this._quickClickDown.y);
+        if (dist < 5) {
+          const hitId = pickItemId(e);
+          this.selectItem(hitId);
+        }
+      }
+      this._quickClickDown = null;
     });
 
     window.addEventListener('keydown', e => {
@@ -517,44 +543,131 @@ export class ApartmentEngine3D {
 
   clearMeasure() {
     this.measurePoints = [];
+    this.measurePreviewPt = null;
     while (this.measureGroup.children.length > 0) {
       this.measureGroup.remove(this.measureGroup.children[0]);
     }
+    this.tapePinLabels.forEach(p => p.el.remove());
+    this.tapePinLabels = [];
     if (this.tapeLabel) {
       this.tapeLabel.el.remove();
       this.tapeLabel = null;
     }
+    if (this.measureSvg) this.measureSvg.innerHTML = '';
     this.callbacks.onMeasureResult?.(null);
+  }
+
+  _clearSelectedDimLabels() {
+    this.selectedDimLabels.forEach(item => item.el.remove());
+    this.selectedDimLabels = [];
+  }
+
+  _refreshSelectedDimLabels() {
+    this._clearSelectedDimLabels();
+    if (!this.selectedId || !this.labelsOverlay) return;
+    const entry = this.selectableMap.get(this.selectedId);
+    if (!entry) return;
+    const dims = this.getItemDimensions(this.selectedId);
+    if (!dims) return;
+
+    entry.group.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(entry.group);
+    const midX = (bb.min.x + bb.max.x) / 2;
+    const midY = (bb.min.y + bb.max.y) / 2;
+    const midZ = (bb.min.z + bb.max.z) / 2;
+
+    const addTag = (text, x, y, z) => {
+      const el = document.createElement('div');
+      el.className = 'dim-tag item-dim';
+      el.textContent = text;
+      this.labelsOverlay.appendChild(el);
+      this.selectedDimLabels.push({ pos: new THREE.Vector3(x, y, z), el });
+    };
+
+    const fmt = v => v.toFixed(2).replace('.', ',');
+    // Top title + summary L×P×A + edge markers directly on the selected furniture!
+    addTag(`${entry.data.label || 'Móvel'} · ${fmt(dims.w)} × ${fmt(dims.d)} m (Alt. ${fmt(dims.h)} m)`, midX, bb.max.y + 0.24, midZ);
+    addTag(`L: ${fmt(dims.w)} m`, midX, bb.min.y + 0.08, bb.max.z + 0.08);
+    addTag(`P: ${fmt(dims.d)} m`, bb.max.x + 0.08, bb.min.y + 0.08, midZ);
+    addTag(`A: ${fmt(dims.h)} m`, bb.min.x - 0.06, midY, bb.max.z);
+    this._updateProjectedLabels();
+  }
+
+  _projectToScreen(pos3D, w, h) {
+    const v = pos3D.clone().project(this.camera);
+    if (v.z > 1) return null;
+    return {
+      x: (v.x * 0.5 + 0.5) * w,
+      y: (-v.y * 0.5 + 0.5) * h
+    };
   }
 
   _updateProjectedLabels() {
     if (!this.labelsOverlay) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const v = new THREE.Vector3();
 
-    const projectOne = (entry, visible) => {
+    const place = (entry, visible) => {
       if (!visible) {
         entry.el.style.display = 'none';
-        return;
+        return null;
       }
-      v.copy(entry.pos).project(this.camera);
-      if (v.z > 1) {
+      const pt = this._projectToScreen(entry.pos, w, h);
+      if (!pt) {
         entry.el.style.display = 'none';
-        return;
+        return null;
       }
-      const x = (v.x * 0.5 + 0.5) * w;
-      const y = (-v.y * 0.5 + 0.5) * h;
       entry.el.style.display = 'block';
-      entry.el.style.left = `${x.toFixed(1)}px`;
-      entry.el.style.top = `${y.toFixed(1)}px`;
+      entry.el.style.left = `${pt.x.toFixed(1)}px`;
+      entry.el.style.top = `${pt.y.toFixed(1)}px`;
+      return pt;
     };
 
-    for (const item of this.dimLabels) {
-      projectOne(item, this.showDimensions);
+    for (const item of this.dimLabels) place(item, this.showDimensions);
+    for (const item of this.selectedDimLabels) place(item, true);
+    for (const pin of this.tapePinLabels) place(pin, true);
+
+    // Draw razor-sharp SVG line + live rubberband preview for 3D Tape Measure
+    if (this.measureSvg) {
+      const pA = this.measurePoints[0];
+      const pB = this.measurePoints[1] || (this.measureMode ? this.measurePreviewPt : null);
+      if (pA && pB) {
+        const yLine = Math.max(pA.y, pB.y);
+        const sA = this._projectToScreen(new THREE.Vector3(pA.x, yLine, pA.z), w, h);
+        const sB = this._projectToScreen(new THREE.Vector3(pB.x, yLine, pB.z), w, h);
+        if (sA && sB) {
+          const isPreview = !this.measurePoints[1];
+          const dash = isPreview ? 'stroke-dasharray="8 6"' : '';
+          this.measureSvg.innerHTML = `
+            <line x1="${sA.x.toFixed(1)}" y1="${sA.y.toFixed(1)}" x2="${sB.x.toFixed(1)}" y2="${sB.y.toFixed(1)}"
+                  stroke="#ffffff" stroke-width="6" stroke-linecap="round" opacity="0.88" ${dash} />
+            <line x1="${sA.x.toFixed(1)}" y1="${sA.y.toFixed(1)}" x2="${sB.x.toFixed(1)}" y2="${sB.y.toFixed(1)}"
+                  stroke="#d93829" stroke-width="3.2" stroke-linecap="round" ${dash} />
+            <circle cx="${sA.x.toFixed(1)}" cy="${sA.y.toFixed(1)}" r="5" fill="#d93829" stroke="#ffffff" stroke-width="2" />
+            <circle cx="${sB.x.toFixed(1)}" cy="${sB.y.toFixed(1)}" r="5" fill="#d93829" stroke="#ffffff" stroke-width="2" />
+          `;
+          if (isPreview) {
+            const distXZ = Math.hypot(pB.x - pA.x, pB.z - pA.z);
+            const cm = Math.round(distXZ * 100);
+            if (!this.tapeLabel) {
+              const el = document.createElement('div');
+              el.className = 'dim-tag tape';
+              this.labelsOverlay.appendChild(el);
+              this.tapeLabel = { pos: new THREE.Vector3(), el };
+            }
+            this.tapeLabel.pos.set((pA.x + pB.x) / 2, yLine + 0.25, (pA.z + pB.z) / 2);
+            this.tapeLabel.el.textContent = `${distXZ.toFixed(2).replace('.', ',')} m (${cm} cm)`;
+          }
+        } else {
+          this.measureSvg.innerHTML = '';
+        }
+      } else {
+        this.measureSvg.innerHTML = '';
+      }
     }
+
     if (this.tapeLabel) {
-      projectOne(this.tapeLabel, true);
+      place(this.tapeLabel, true);
     }
   }
 
@@ -612,40 +725,64 @@ export class ApartmentEngine3D {
       this.clearMeasure();
     }
     this.measurePoints.push(pt);
+    const pinLetter = this.measurePoints.length === 1 ? 'A' : 'B';
+
+    // Visible 3D sphere pin in the WebGL scene
     const pin = new THREE.Mesh(
-      new THREE.SphereGeometry(0.065, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xd9483b, depthTest: false })
+      new THREE.SphereGeometry(0.08, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xd93829, depthTest: false })
     );
     pin.position.copy(pt);
     pin.renderOrder = 998;
     this.measureGroup.add(pin);
 
+    // Bold projected HTML pin badge ("A" / "B") always crisp & unmistakable
+    if (this.labelsOverlay) {
+      const el = document.createElement('div');
+      el.className = 'tape-pin-badge';
+      el.textContent = pinLetter;
+      this.labelsOverlay.appendChild(el);
+      this.tapePinLabels.push({ pos: pt.clone(), el });
+    }
+
     if (this.measurePoints.length === 1) {
+      this._updateProjectedLabels();
       this.callbacks.onMeasureResult?.({ pending: true, p1: pt });
       return;
     }
 
+    this.measurePreviewPt = null;
     const [p1, p2] = this.measurePoints;
-    // Measure horizontal architectural clearance (XZ distance) + 3D distance
     const distXZ = Math.hypot(p2.x - p1.x, p2.z - p1.z);
-    const lineGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(p1.x, Math.max(p1.y, p2.y), p1.z),
-      new THREE.Vector3(p2.x, Math.max(p1.y, p2.y), p2.z)
-    ]);
-    const lineMat = new THREE.LineBasicMaterial({ color: 0xd9483b, depthTest: false });
-    const line = new THREE.Line(lineGeo, lineMat);
-    line.renderOrder = 998;
-    this.measureGroup.add(line);
+    const yLine = Math.max(p1.y, p2.y);
 
-    const mid = new THREE.Vector3((p1.x + p2.x) / 2, Math.max(p1.y, p2.y) + 0.25, (p1.z + p2.z) / 2);
+    // Thick 3D cylinder rod so the line is also clearly visible in HD PNG snapshots!
+    const a3 = new THREE.Vector3(p1.x, yLine, p1.z);
+    const b3 = new THREE.Vector3(p2.x, yLine, p2.z);
+    const segLen = a3.distanceTo(b3);
+    if (segLen > 0.01) {
+      const rodGeo = new THREE.CylinderGeometry(0.018, 0.018, segLen, 10);
+      const rodMat = new THREE.MeshBasicMaterial({ color: 0xd93829, depthTest: false });
+      const rod = new THREE.Mesh(rodGeo, rodMat);
+      rod.position.copy(a3).add(b3).multiplyScalar(0.5);
+      rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b3.clone().sub(a3).normalize());
+      rod.renderOrder = 997;
+      this.measureGroup.add(rod);
+    }
+
+    const mid = new THREE.Vector3((p1.x + p2.x) / 2, yLine + 0.28, (p1.z + p2.z) / 2);
     const cm = Math.round(distXZ * 100);
     const labelText = `${distXZ.toFixed(2).replace('.', ',')} m (${cm} cm)`;
     if (this.labelsOverlay) {
-      const el = document.createElement('div');
-      el.className = 'dim-tag tape';
-      el.textContent = labelText;
-      this.labelsOverlay.appendChild(el);
-      this.tapeLabel = { pos: mid, el };
+      if (!this.tapeLabel) {
+        const el = document.createElement('div');
+        el.className = 'dim-tag tape';
+        this.labelsOverlay.appendChild(el);
+        this.tapeLabel = { pos: mid, el };
+      } else {
+        this.tapeLabel.pos.copy(mid);
+      }
+      this.tapeLabel.el.textContent = labelText;
       this._updateProjectedLabels();
     }
 
@@ -1653,6 +1790,7 @@ export class ApartmentEngine3D {
     this.selectedId = id;
 
     if (!id || !this.selectableMap.has(id)) {
+      this._clearSelectedDimLabels();
       this.callbacks.onSelectItem?.(null);
       return;
     }
@@ -1661,6 +1799,7 @@ export class ApartmentEngine3D {
     this.selectionBox = new THREE.BoxHelper(entry.group, 0xb58c5a);
     this.scene.add(this.selectionBox);
     this._updateHoverBox(null);
+    this._refreshSelectedDimLabels();
     this.callbacks.onSelectItem?.(entry.data);
   }
 
@@ -1686,6 +1825,7 @@ export class ApartmentEngine3D {
     entry.data.x = entry.group.position.x;
     entry.data.z = entry.group.position.z;
     if (this.selectionBox) this.selectionBox.update();
+    this._refreshSelectedDimLabels();
     this.requestShadowUpdate();
     this.callbacks.onItemChanged?.(entry.data);
   }
@@ -1714,6 +1854,7 @@ export class ApartmentEngine3D {
     entry.group.rotation.y += deltaRad;
     entry.data.rotY = Number(entry.group.rotation.y.toFixed(3));
     if (this.selectionBox) this.selectionBox.update();
+    this._refreshSelectedDimLabels();
     this.requestShadowUpdate();
     this.callbacks.onItemChanged?.(entry.data);
   }
@@ -1945,7 +2086,9 @@ export class ApartmentEngine3D {
         this.composer.render();
       }
       if (didRefreshMirrors) this.mirrorDirty = false;
-      if (this.showDimensions || this.tapeLabel) this._updateProjectedLabels();
+      if (this.showDimensions || this.tapeLabel || this.tapePinLabels.length > 0 || this.selectedDimLabels.length > 0) {
+        this._updateProjectedLabels();
+      }
 
       // Track FPS
       this._fpsFrames++;
