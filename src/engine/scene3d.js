@@ -24,6 +24,8 @@ export class ApartmentEngine3D {
     this.project = null;
     this.mode = 'orbit'; // 'orbit' | 'top' | 'walk'
     this.editMode = false;
+    this.measureMode = false;
+    this.showDimensions = false;
     this.usePostFX = true;
     this.showCeil = true;
     this.useRealMirrors = true;
@@ -121,8 +123,15 @@ export class ApartmentEngine3D {
     this.ceilingGroup = new THREE.Group();
     this.itemsGroup = new THREE.Group();
     this.lightsGroup = new THREE.Group();
-    this.projectRoot.add(this.wallGroup, this.ceilingGroup, this.itemsGroup, this.lightsGroup);
+    this.dimensionsGroup = new THREE.Group();
+    this.measureGroup = new THREE.Group();
+    this.projectRoot.add(this.wallGroup, this.ceilingGroup, this.itemsGroup, this.lightsGroup, this.dimensionsGroup, this.measureGroup);
     this.ceilingGroup.visible = false;
+    this.dimensionsGroup.visible = false;
+    this.measurePoints = [];
+    this.labelsOverlay = document.getElementById('labels-overlay');
+    this.dimLabels = []; // { pos: THREE.Vector3, el: HTMLElement }
+    this.tapeLabel = null; // { pos: THREE.Vector3, el: HTMLElement }
 
     // Ground exterior subtle plane (horizon)
     const groundGeo = new THREE.PlaneGeometry(80, 80);
@@ -263,6 +272,13 @@ export class ApartmentEngine3D {
         this.draggingWalk = true;
         this.lastX = e.clientX;
         this.lastY = e.clientY;
+        return;
+      }
+
+      if (this.measureMode) {
+        e.stopImmediatePropagation();
+        const hitPt = this._pickAnyPoint(e);
+        if (hitPt) this._addMeasurePoint(hitPt);
         return;
       }
 
@@ -465,6 +481,7 @@ export class ApartmentEngine3D {
 
   setEditMode(enabled) {
     this.editMode = enabled;
+    if (enabled && this.measureMode) this.setMeasureMode(false);
     if (enabled && this.mode === 'walk') {
       this.setMode('orbit');
     }
@@ -475,6 +492,206 @@ export class ApartmentEngine3D {
     }
     this.renderer.domElement.style.cursor = enabled ? 'pointer' : 'grab';
     this.callbacks.onEditModeChange?.(this.editMode, this.mode);
+  }
+
+  setMeasureMode(enabled) {
+    this.measureMode = enabled;
+    if (enabled && this.editMode) this.setEditMode(false);
+    if (enabled && this.mode === 'walk') this.setMode('orbit');
+    if (!enabled) this.clearMeasure();
+    this.renderer.domElement.style.cursor = enabled ? 'crosshair' : (this.editMode ? 'pointer' : 'grab');
+    this.callbacks.onMeasureModeChange?.(this.measureMode, this.mode);
+  }
+
+  setDimensionsVisible(show) {
+    this.showDimensions = show;
+    this.dimensionsGroup.visible = show;
+    if (show && this.dimLabels.length === 0) {
+      this.rebuildDimensionsOverlay();
+    }
+    this.dimLabels.forEach(item => {
+      item.el.style.display = show ? 'block' : 'none';
+    });
+    this._updateProjectedLabels();
+  }
+
+  clearMeasure() {
+    this.measurePoints = [];
+    while (this.measureGroup.children.length > 0) {
+      this.measureGroup.remove(this.measureGroup.children[0]);
+    }
+    if (this.tapeLabel) {
+      this.tapeLabel.el.remove();
+      this.tapeLabel = null;
+    }
+    this.callbacks.onMeasureResult?.(null);
+  }
+
+  _updateProjectedLabels() {
+    if (!this.labelsOverlay) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const v = new THREE.Vector3();
+
+    const projectOne = (entry, visible) => {
+      if (!visible) {
+        entry.el.style.display = 'none';
+        return;
+      }
+      v.copy(entry.pos).project(this.camera);
+      if (v.z > 1) {
+        entry.el.style.display = 'none';
+        return;
+      }
+      const x = (v.x * 0.5 + 0.5) * w;
+      const y = (-v.y * 0.5 + 0.5) * h;
+      entry.el.style.display = 'block';
+      entry.el.style.left = `${x.toFixed(1)}px`;
+      entry.el.style.top = `${y.toFixed(1)}px`;
+    };
+
+    for (const item of this.dimLabels) {
+      projectOne(item, this.showDimensions);
+    }
+    if (this.tapeLabel) {
+      projectOne(this.tapeLabel, true);
+    }
+  }
+
+  _makeTextSprite(text, bg = 'rgba(47, 38, 30, 0.90)', fg = '#fffcf7', scaleX = 0.95) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.font = '700 44px Segoe UI, system-ui, sans-serif';
+    const textW = Math.min(460, ctx.measureText(text).width + 52);
+    const x0 = (512 - textW) / 2;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(x0, 22, textW, 84, 24);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(212, 174, 98, 0.85)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 256, 66);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(scaleX, scaleX * 0.25, 1);
+    sprite.renderOrder = 999;
+    return sprite;
+  }
+
+  _pickAnyPoint(e) {
+    const dom = this.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects([this.itemsGroup, this.wallGroup], true);
+    if (hits.length > 0) {
+      const p = hits[0].point.clone();
+      p.y = Math.max(0.06, Math.min(p.y, 1.2));
+      return p;
+    }
+    const pt = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.floorPlane, pt)) {
+      pt.y = 0.06;
+      return pt;
+    }
+    return null;
+  }
+
+  _addMeasurePoint(pt) {
+    if (this.measurePoints.length >= 2) {
+      this.clearMeasure();
+    }
+    this.measurePoints.push(pt);
+    const pin = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xd9483b, depthTest: false })
+    );
+    pin.position.copy(pt);
+    pin.renderOrder = 998;
+    this.measureGroup.add(pin);
+
+    if (this.measurePoints.length === 1) {
+      this.callbacks.onMeasureResult?.({ pending: true, p1: pt });
+      return;
+    }
+
+    const [p1, p2] = this.measurePoints;
+    // Measure horizontal architectural clearance (XZ distance) + 3D distance
+    const distXZ = Math.hypot(p2.x - p1.x, p2.z - p1.z);
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(p1.x, Math.max(p1.y, p2.y), p1.z),
+      new THREE.Vector3(p2.x, Math.max(p1.y, p2.y), p2.z)
+    ]);
+    const lineMat = new THREE.LineBasicMaterial({ color: 0xd9483b, depthTest: false });
+    const line = new THREE.Line(lineGeo, lineMat);
+    line.renderOrder = 998;
+    this.measureGroup.add(line);
+
+    const mid = new THREE.Vector3((p1.x + p2.x) / 2, Math.max(p1.y, p2.y) + 0.25, (p1.z + p2.z) / 2);
+    const cm = Math.round(distXZ * 100);
+    const labelText = `${distXZ.toFixed(2).replace('.', ',')} m (${cm} cm)`;
+    if (this.labelsOverlay) {
+      const el = document.createElement('div');
+      el.className = 'dim-tag tape';
+      el.textContent = labelText;
+      this.labelsOverlay.appendChild(el);
+      this.tapeLabel = { pos: mid, el };
+      this._updateProjectedLabels();
+    }
+
+    let advice = '✅ Circulação confortável';
+    if (distXZ < 0.50) advice = '⚠️ Muito apertado (< 50 cm)';
+    else if (distXZ < 0.70) advice = '🟡 Passagem lateral (50–70 cm)';
+    this.callbacks.onMeasureResult?.({ pending: false, distM: distXZ, distCm: cm, advice });
+  }
+
+  rebuildDimensionsOverlay() {
+    this.dimLabels.forEach(item => item.el.remove());
+    this.dimLabels = [];
+    while (this.dimensionsGroup.children.length > 0) {
+      this.dimensionsGroup.remove(this.dimensionsGroup.children[0]);
+    }
+    if (!this.project || !this.labelsOverlay) return;
+    const WALL_H = this.project.meta?.wallHeight || 2.68;
+
+    const addBadge = (text, cls, x, y, z) => {
+      const el = document.createElement('div');
+      el.className = `dim-tag ${cls}`;
+      el.textContent = text;
+      el.style.display = this.showDimensions ? 'block' : 'none';
+      this.labelsOverlay.appendChild(el);
+      this.dimLabels.push({ pos: new THREE.Vector3(x, y, z), el });
+    };
+
+    // Wall length badges floating crisply above each wall
+    for (const w of this.project.walls || []) {
+      const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1);
+      if (len < 0.75) continue;
+      const cx = (w.x1 + w.x2) / 2;
+      const cz = (w.z1 + w.z2) / 2;
+      const wh = w.h || WALL_H;
+      addBadge(`${len.toFixed(2).replace('.', ',')} m`, 'wall', cx, wh + 0.16, cz);
+    }
+
+    // Room W x D & m² badges
+    for (const r of this.project.rooms || []) {
+      if (r.x === undefined || !r.w || !r.d) continue;
+      const area = (r.w * r.d).toFixed(1).replace('.', ',');
+      const shortName = r.name.split('/')[0].trim();
+      const txt = `${shortName} · ${r.w.toFixed(2).replace('.', ',')}×${r.d.toFixed(2).replace('.', ',')}m (${area}m²)`;
+      addBadge(txt, 'room', r.x + r.w / 2, 0.35, r.z + r.d / 2);
+    }
+    this._updateProjectedLabels();
   }
 
   // ==========================================
@@ -834,6 +1051,8 @@ export class ApartmentEngine3D {
       onProgress?.(done, items.length, item.label || item.model || 'Móvel');
     }));
     this.requestShadowUpdate();
+    this.rebuildDimensionsOverlay();
+    this.dimensionsGroup.visible = this.showDimensions;
 
     // Ensure teleports exist
     if (!this.project.teleports || this.project.teleports.length === 0) {
@@ -855,7 +1074,8 @@ export class ApartmentEngine3D {
     this.reflectors = [];
     this.selectableMap.clear();
     this.dynamicLights = { points: [], windowAreas: [], ledAreas: [] };
-    [this.wallGroup, this.ceilingGroup, this.itemsGroup, this.lightsGroup].forEach(grp => {
+    this.measurePoints = [];
+    [this.wallGroup, this.ceilingGroup, this.itemsGroup, this.lightsGroup, this.dimensionsGroup, this.measureGroup].forEach(grp => {
       while (grp.children.length > 0) {
         const child = grp.children[0];
         grp.remove(child);
@@ -875,9 +1095,24 @@ export class ApartmentEngine3D {
       group = this._buildJoineryGroup(item);
     }
     group.userData.itemId = item.id;
+    // Apply exact user-specified [w, h, d] if present
+    if (Array.isArray(item.exactSize) && item.exactSize.length === 3) {
+      group.rotation.y = 0;
+      group.scale.set(1, 1, 1);
+      group.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(group);
+      const sz = bb.getSize(new THREE.Vector3());
+      const [tw, th, td] = item.exactSize;
+      group.scale.set(
+        sz.x > 0.01 && tw > 0.05 ? tw / sz.x : 1,
+        sz.y > 0.01 && th > 0.05 ? th / sz.y : 1,
+        sz.z > 0.01 && td > 0.05 ? td / sz.z : 1
+      );
+    } else if (item.scale && item.scale !== 1) {
+      group.scale.setScalar(item.scale);
+    }
     group.position.set(item.x || 0, item.y || 0, item.z || 0);
     group.rotation.y = item.rotY || 0;
-    if (item.scale && item.scale !== 1) group.scale.setScalar(item.scale);
 
     this.itemsGroup.add(group);
     this.selectableMap.set(item.id, { group, data: item });
@@ -1483,6 +1718,101 @@ export class ApartmentEngine3D {
     this.callbacks.onItemChanged?.(entry.data);
   }
 
+  getItemDimensions(id) {
+    const entry = this.selectableMap.get(id);
+    if (!entry) return null;
+    const prevRot = entry.group.rotation.y;
+    entry.group.rotation.y = 0;
+    entry.group.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(entry.group);
+    const sz = bb.getSize(new THREE.Vector3());
+    entry.group.rotation.y = prevRot;
+    entry.group.updateMatrixWorld(true);
+    return {
+      w: Number(sz.x.toFixed(2)),
+      h: Number(sz.y.toFixed(2)),
+      d: Number(sz.z.toFixed(2))
+    };
+  }
+
+  async setItemDimensions(id, { w, h, d }) {
+    const entry = this.selectableMap.get(id);
+    if (!entry) return null;
+    const item = entry.data;
+    const nw = Math.max(0.1, Number(w) || 0.5);
+    const nh = Math.max(0.1, Number(h) || 0.5);
+    const nd = Math.max(0.1, Number(d) || 0.5);
+
+    item.exactSize = [Number(nw.toFixed(2)), Number(nh.toFixed(2)), Number(nd.toFixed(2))];
+    delete item.scale;
+
+    // For parametric joinery, also sync w/h/d directly before rebuilding cleanly
+    if (item.type === 'joinery' && ['wardrobe', 'tv-panel', 'desk', 'master-bed', 'kitchen-counter'].includes(item.kind)) {
+      item.w = item.exactSize[0];
+      item.h = item.exactSize[1];
+      item.d = item.exactSize[2];
+    }
+
+    const wasSelected = this.selectedId === id;
+    if (wasSelected) this.selectItem(null);
+    this.itemsGroup.remove(entry.group);
+    this.selectableMap.delete(id);
+
+    await this._spawnItem(item);
+    this.requestShadowUpdate();
+    if (wasSelected) this.selectItem(id);
+    this.callbacks.onItemChanged?.(item);
+    return this.getItemDimensions(id);
+  }
+
+  async updateWallDimensions(wallId, { length, h }) {
+    const wall = (this.project?.walls || []).find(w => w.id === wallId);
+    if (!wall) return;
+    const dx = wall.x2 - wall.x1;
+    const dz = wall.z2 - wall.z1;
+    const curLen = Math.hypot(dx, dz) || 1;
+    if (Number.isFinite(length) && length >= 0.2) {
+      const ux = dx / curLen;
+      const uz = dz / curLen;
+      wall.x2 = Number((wall.x1 + ux * length).toFixed(2));
+      wall.z2 = Number((wall.z1 + uz * length).toFixed(2));
+    }
+    if (Number.isFinite(h) && h >= 0.3) {
+      wall.h = Number(h.toFixed(2));
+    }
+    await this.loadProject(this.project);
+  }
+
+  async addExactWall({ x1, z1, length, dir = 'h', h = 2.68 }) {
+    if (!this.project) return;
+    const len = Math.max(0.3, Number(length) || 2.0);
+    const sx = Number(x1) || 0;
+    const sz = Number(z1) || 0;
+    const x2 = dir === 'h' ? Number((sx + len).toFixed(2)) : sx;
+    const z2 = dir === 'v' ? Number((sz + len).toFixed(2)) : sz;
+    this.project.walls.push({
+      id: 'w-' + Date.now().toString(36),
+      x1: sx,
+      z1: sz,
+      x2,
+      z2,
+      h: Math.max(0.3, Number(h) || 2.68)
+    });
+    await this.loadProject(this.project);
+  }
+
+  async updateRoomDimensions(roomId, { w, d, name }) {
+    const room = (this.project?.rooms || []).find(r => r.id === roomId);
+    if (!room) return;
+    if (Number.isFinite(w) && w >= 0.5) room.w = Number(w.toFixed(2));
+    if (Number.isFinite(d) && d >= 0.5) room.d = Number(d.toFixed(2));
+    if (name && name.trim()) room.name = name.trim();
+    // Recalculate total area
+    const total = (this.project.rooms || []).reduce((acc, r) => acc + ((r.w || 0) * (r.d || 0)), 0);
+    if (total > 0 && this.project.meta) this.project.meta.areaM2 = Number(total.toFixed(2));
+    await this.loadProject(this.project);
+  }
+
   scaleSelected(factor) {
     if (!this.selectedId) return;
     const entry = this.selectableMap.get(this.selectedId);
@@ -1615,6 +1945,7 @@ export class ApartmentEngine3D {
         this.composer.render();
       }
       if (didRefreshMirrors) this.mirrorDirty = false;
+      if (this.showDimensions || this.tapeLabel) this._updateProjectedLabels();
 
       // Track FPS
       this._fpsFrames++;

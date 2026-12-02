@@ -148,7 +148,7 @@ try {
   await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(SHOTS_DIR, '05-sala-noite.png') });
 
-  // 6. Test Edit Mode (select, nudge, rotate, recolor, duplicate, remove)
+  // 6. Test Edit Mode + Exact L x A x P Dimensions in Inspector
   await page.getByRole('button', { name: '☀️ Manhã' }).click();
   await page.getByRole('button', { name: '✏️ Editar Móveis' }).click();
   await page.waitForTimeout(250);
@@ -169,9 +169,54 @@ try {
   if (afterPos.x === beforePos.x || afterPos.rotY === beforePos.rotY) {
     throw new Error(`Falha ao mover/girar móvel: ${JSON.stringify({ beforePos, afterPos })}`);
   }
-  console.log(`✅ Editar Móveis verificado (x: ${beforePos.x} -> ${afterPos.x}, rotY: ${beforePos.rotY} -> ${afterPos.rotY})`);
+  // Test setting exact furniture dimensions (L x A x P)
+  await page.fill('#sel-dim-w', '1.10');
+  await page.fill('#sel-dim-h', '0.65');
+  await page.fill('#sel-dim-d', '2.00');
+  await page.click('#btn-sel-apply-dim');
+  await page.waitForTimeout(250);
+  const newDims = await page.evaluate(() => window.__studioEngine.getItemDimensions('cama-solteiro'));
+  if (Math.abs(newDims.w - 1.10) > 0.03 || Math.abs(newDims.d - 2.00) > 0.03) {
+    throw new Error(`Falha ao redimensionar móvel exatamente: ${JSON.stringify(newDims)}`);
+  }
+  console.log(`✅ Editar Móveis + Medidas Exatas verificado (${newDims.w}×${newDims.h}×${newDims.d} m)`);
 
-  // 7. Test Studio Modal + 2D Editor
+  // 7. Test Cotas 3D + Medidas Drawer (Paredes/Cômodos) + Trena 3D
+  await page.click('#btn-sel-close');
+  await page.click('#btn-cotas');
+  await page.waitForTimeout(350);
+  const cotasInfo = await page.evaluate(() => ({
+    visible: window.__studioEngine.showDimensions,
+    count: document.querySelectorAll('#labels-overlay .dim-tag').length
+  }));
+  if (!cotasInfo.visible || cotasInfo.count < 10) {
+    throw new Error(`Falha nas Cotas 3D: ${JSON.stringify(cotasInfo)}`);
+  }
+  await page.screenshot({ path: path.join(SHOTS_DIR, '07-cotas-3d.png') });
+
+  await page.click('#btn-toggle-measures');
+  await page.waitForSelector('#measures-drawer.open', { timeout: 3000 });
+  const wallsListed = await page.locator('#m-walls-list .m-row').count();
+  const roomsListed = await page.locator('#m-rooms-list .m-row').count();
+  if (wallsListed < 10 || roomsListed < 5) {
+    throw new Error(`Lista de medidas incompleta: ${roomsListed} cômodos, ${wallsListed} paredes`);
+  }
+  // Test switching to Trena 3D tab and measuring 2 points
+  await page.click('.m-tab[data-mtab="mtab-tape"]');
+  await page.click('#btn-tape-toggle');
+  await page.mouse.click(560, 360);
+  await page.waitForTimeout(150);
+  await page.mouse.click(740, 380);
+  await page.waitForTimeout(350);
+  const tapeText = await page.locator('#tape-readout').textContent();
+  if (!tapeText || !tapeText.includes('cm')) {
+    throw new Error(`Trena 3D não calculou distância: ${tapeText}`);
+  }
+  await page.screenshot({ path: path.join(SHOTS_DIR, '08-medidas-trena.png') });
+  console.log(`✅ Cotas 3D (${cotasInfo.count} etiquetas) + Painel Medidas (${roomsListed} cômodos, ${wallsListed} paredes) + Trena (${tapeText.trim()})`);
+  await page.click('#btn-close-measures');
+
+  // 8. Test Studio Modal + 2D Editor
   await page.getByRole('button', { name: '✨ Nova Planta (IA / 2D)' }).click();
   await page.waitForSelector('#studio-modal.open', { timeout: 3000 });
   await page.getByRole('button', { name: '✏️ 2. Editor 2D sobre a Planta' }).click();

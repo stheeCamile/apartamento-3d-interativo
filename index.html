@@ -9,6 +9,7 @@
 </head>
 <body>
   <div id="canvas-container"></div>
+  <div id="labels-overlay"></div>
 
   <div id="loader-bar">
     <h3 id="loader-title">Carregando Estúdio 3D (HDRI + PBR + GLTF)...</h3>
@@ -28,6 +29,7 @@
     <div class="hud-actions">
       <button id="btn-open-studio" class="primary">✨ Nova Planta (IA / 2D)</button>
       <button id="btn-toggle-drawer">🛋️ Catálogo & Paleta</button>
+      <button id="btn-toggle-measures">📏 Medidas</button>
       <button id="btn-edit-mode">✏️ Editar Móveis</button>
     </div>
   </div>
@@ -44,6 +46,66 @@
       <h3>🛋️ Adicionar Móveis 3D (1 clique)</h3>
     </div>
     <div class="catalog-grid" id="catalog-grid"></div>
+  </aside>
+
+  <!-- Gaveta Esquerda: Medidas Exatas (Paredes, Cômodos, Móveis e Trena 3D) -->
+  <aside class="left-drawer measures-drawer" id="measures-drawer">
+    <div class="drawer-header">
+      <h3>📏 Medidas Exatas (Metros)</h3>
+      <button id="btn-close-measures" class="sm">✕</button>
+    </div>
+
+    <div class="measures-tabs">
+      <button class="m-tab active" data-mtab="mtab-rooms">🏠 Planta</button>
+      <button class="m-tab" data-mtab="mtab-items">🛋️ Móveis</button>
+      <button class="m-tab" data-mtab="mtab-tape">📐 Trena</button>
+    </div>
+
+    <!-- Sub-aba 1: Cômodos & Paredes -->
+    <div class="m-pane active" id="mtab-rooms">
+      <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+        <button id="btn-m-cotas" class="sm">👁️ Mostrar Cotas no 3D</button>
+        <button id="btn-m-reset" class="sm">🔄 Restaurar Padrão</button>
+      </div>
+      <div class="m-section-title">Cômodos (Largura × Profundidade)</div>
+      <div id="m-rooms-list" class="m-list"></div>
+
+      <div class="m-section-title" style="margin-top:10px;">Paredes (Comprimento × Altura)</div>
+      <div id="m-walls-list" class="m-list"></div>
+
+      <div class="m-section-title" style="margin-top:10px;">+ Nova Parede com Medida Exata</div>
+      <div class="m-add-wall">
+        <label>X1 <input type="number" id="nw-x1" step="0.05" value="0" /></label>
+        <label>Z1 <input type="number" id="nw-z1" step="0.05" value="0" /></label>
+        <label>Compr.(m) <input type="number" id="nw-len" step="0.05" value="3.00" /></label>
+        <label>Altura(m) <input type="number" id="nw-h" step="0.05" value="2.68" /></label>
+        <label>Direção
+          <select id="nw-dir">
+            <option value="h">↔ Horizontal (X)</option>
+            <option value="v">↕ Vertical (Z)</option>
+          </select>
+        </label>
+        <button id="btn-add-wall" class="primary sm" style="grid-column: span 2;">+ Adicionar Parede</button>
+      </div>
+    </div>
+
+    <!-- Sub-aba 2: Dimensões dos Móveis -->
+    <div class="m-pane" id="mtab-items">
+      <p class="m-hint">Digite <strong>Largura (L) × Altura (A) × Profundidade (P)</strong> em metros para testar móveis reais de loja ou marcenaria.</p>
+      <div id="m-items-list" class="m-list"></div>
+    </div>
+
+    <!-- Sub-aba 3: Trena 3D -->
+    <div class="m-pane" id="mtab-tape">
+      <p class="m-hint">Ative a <strong>Trena 3D</strong> e clique em <strong>2 pontos</strong> no apartamento (ex.: entre a cama e o armário) para medir a distância exata em centímetros.</p>
+      <div style="display:flex;gap:6px;margin:8px 0;">
+        <button id="btn-tape-toggle" class="primary sm">📐 Ativar Trena 3D</button>
+        <button id="btn-tape-clear" class="sm">🧹 Limpar</button>
+      </div>
+      <div class="tape-readout" id="tape-readout">
+        Clique em <strong>Ativar Trena 3D</strong> e marque 2 pontos na cena.
+      </div>
+    </div>
   </aside>
 
   <!-- Painel Direito: Iluminação HDRI + Teletransporte + Ações -->
@@ -74,18 +136,22 @@
   <!-- Barra Flutuante do Móvel Selecionado -->
   <div class="inspector-bar" id="inspector-bar">
     <span class="inspector-title" id="sel-label">Móvel</span>
+    <div class="dim-inputs" title="Medidas reais do móvel em metros (Largura × Altura × Profundidade)">
+      <label>L<input type="number" id="sel-dim-w" step="0.05" min="0.1" /></label>
+      <label>A<input type="number" id="sel-dim-h" step="0.05" min="0.1" /></label>
+      <label>P<input type="number" id="sel-dim-d" step="0.05" min="0.1" /></label>
+      <button id="btn-sel-apply-dim" class="sm primary" title="Aplicar medidas exatas em metros">✓ m</button>
+    </div>
     <div style="display:flex;gap:3px;">
       <button id="btn-sel-left" class="sm" title="Mover Esquerda">◀</button>
       <button id="btn-sel-up" class="sm" title="Mover Fundo">▲</button>
       <button id="btn-sel-down" class="sm" title="Mover Frente">▼</button>
       <button id="btn-sel-right" class="sm" title="Mover Direita">▶</button>
     </div>
-    <button id="btn-sel-rot" class="sm">↻ Girar 45°</button>
-    <button id="btn-sel-smaller" class="sm" title="Diminuir">－</button>
-    <button id="btn-sel-bigger" class="sm" title="Aumentar">＋</button>
+    <button id="btn-sel-rot" class="sm">↻ 45°</button>
     <div class="inspector-swatches" id="sel-swatches"></div>
-    <button id="btn-sel-dup" class="sm" title="Duplicar móvel">📋 Duplicar</button>
-    <button id="btn-sel-delete" class="sm danger">🗑️ Remover</button>
+    <button id="btn-sel-dup" class="sm" title="Duplicar móvel">📋</button>
+    <button id="btn-sel-delete" class="sm danger" title="Remover móvel">🗑️</button>
     <button id="btn-sel-close" class="sm" title="Fechar seleção">✕</button>
   </div>
 
@@ -100,6 +166,7 @@
     <button id="btn-orbit" class="active">3D Livre</button>
     <button id="btn-top">Planta Baixa</button>
     <button id="btn-walk">Passeio (1ª Pessoa)</button>
+    <button id="btn-cotas">📏 Cotas 3D</button>
     <button id="btn-fx" class="active">Ultra Realismo (GTAO + Bloom)</button>
     <button id="btn-ceil">Teto: Visível em 1ªP</button>
   </div>

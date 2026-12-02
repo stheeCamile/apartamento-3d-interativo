@@ -20,15 +20,42 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
+const STORAGE_KEY = 'studio3d_saved_project_v2';
+function saveProjectLocally(proj) {
+  if (!proj) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(proj));
+  } catch {}
+}
+
 // ==========================================
 // 1. INITIALIZE 3D ENGINE
 // ==========================================
 const engine = new ApartmentEngine3D($('canvas-container'), {
   onSelectItem: item => updateInspector(item),
-  onItemChanged: item => updateInspector(item),
+  onItemChanged: item => {
+    updateInspector(item);
+    saveProjectLocally(engine.project);
+    if ($('measures-drawer').classList.contains('open')) renderMeasuresItems();
+  },
   onEditModeChange: (enabled, camMode) => {
     $('btn-edit-mode').classList.toggle('active', enabled);
     updateCameraModeButtons(camMode);
+  },
+  onMeasureModeChange: (enabled, camMode) => {
+    $('btn-tape-toggle').classList.toggle('active', enabled);
+    $('btn-tape-toggle').textContent = enabled ? '📐 Trena Ativa (Clique 2 pontos)' : '📐 Ativar Trena 3D';
+    updateCameraModeButtons(camMode);
+  },
+  onMeasureResult: res => {
+    const out = $('tape-readout');
+    if (!res) {
+      out.innerHTML = 'Clique em <strong>Ativar Trena 3D</strong> e marque 2 pontos na cena.';
+    } else if (res.pending) {
+      out.innerHTML = '📍 <strong>Ponto A marcado!</strong> Agora clique no Ponto B para ver a distância exata.';
+    } else {
+      out.innerHTML = `<div class="tape-big">${res.distM.toFixed(2).replace('.', ',')} m (${res.distCm} cm)</div><div>${res.advice}</div>`;
+    }
   }
 });
 window.__studioEngine = engine;
@@ -86,9 +113,121 @@ function syncUIWithProject(project) {
     tpList.appendChild(btn);
   });
 
-  // Sync JSON textarea & 2D editor
+  // Sync JSON textarea, Measures drawer & 2D editor
   $('json-textarea').value = JSON.stringify(project, null, 2);
   floorplan2D.loadFromProject(project);
+  renderMeasuresUI();
+}
+
+// ==========================================
+// 2B. EXACT MEASURES DRAWER (WALLS, ROOMS, ITEMS, TAPE)
+// ==========================================
+function renderMeasuresUI() {
+  renderMeasuresRoomsAndWalls();
+  renderMeasuresItems();
+}
+
+function renderMeasuresRoomsAndWalls() {
+  const proj = engine.project;
+  if (!proj) return;
+
+  const rList = $('m-rooms-list');
+  rList.innerHTML = '';
+  (proj.rooms || []).forEach(r => {
+    if (r.x === undefined) return;
+    const area = (r.w * r.d).toFixed(2).replace('.', ',');
+    const row = document.createElement('div');
+    row.className = 'm-row';
+    row.innerHTML = `
+      <div class="m-row-head">
+        <span class="m-row-title">${r.name}</span>
+        <span class="m-row-meta">${area} m²</span>
+      </div>
+      <div class="m-row-inputs">
+        <label>L(m)<input type="number" class="r-w" step="0.05" min="0.5" value="${r.w.toFixed(2)}" /></label>
+        <label>P(m)<input type="number" class="r-d" step="0.05" min="0.5" value="${r.d.toFixed(2)}" /></label>
+        <button class="sm primary r-apply">Aplicar</button>
+      </div>
+    `;
+    row.querySelector('.r-apply').addEventListener('click', async () => {
+      const nw = parseFloat(row.querySelector('.r-w').value);
+      const nd = parseFloat(row.querySelector('.r-d').value);
+      await engine.updateRoomDimensions(r.id, { w: nw, d: nd });
+      saveProjectLocally(engine.project);
+      syncUIWithProject(engine.project);
+      showToast(`📏 ${r.name} atualizado para ${nw.toFixed(2)}×${nd.toFixed(2)} m`);
+    });
+    rList.appendChild(row);
+  });
+
+  const wList = $('m-walls-list');
+  wList.innerHTML = '';
+  (proj.walls || []).forEach((w, idx) => {
+    const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1);
+    const isHoriz = Math.abs(w.x2 - w.x1) >= Math.abs(w.z2 - w.z1);
+    const dirLabel = isHoriz ? '↔ Horiz.' : '↕ Vert.';
+    const row = document.createElement('div');
+    row.className = 'm-row';
+    row.innerHTML = `
+      <div class="m-row-head">
+        <span class="m-row-title">Parede ${idx + 1} (${dirLabel})</span>
+        <span class="m-row-meta">(${w.x1.toFixed(1)}, ${w.z1.toFixed(1)})</span>
+      </div>
+      <div class="m-row-inputs">
+        <label>Comp.<input type="number" class="w-len" step="0.05" min="0.2" value="${len.toFixed(2)}" /></label>
+        <label>Alt.<input type="number" class="w-h" step="0.05" min="0.3" value="${(w.h || 2.68).toFixed(2)}" /></label>
+        <button class="sm primary w-apply">Aplicar</button>
+      </div>
+    `;
+    row.querySelector('.w-apply').addEventListener('click', async () => {
+      const nLen = parseFloat(row.querySelector('.w-len').value);
+      const nH = parseFloat(row.querySelector('.w-h').value);
+      await engine.updateWallDimensions(w.id, { length: nLen, h: nH });
+      saveProjectLocally(engine.project);
+      syncUIWithProject(engine.project);
+      showToast(`🧱 Parede ${idx + 1} ajustada para ${nLen.toFixed(2)} m`);
+    });
+    wList.appendChild(row);
+  });
+}
+
+function renderMeasuresItems() {
+  const proj = engine.project;
+  if (!proj) return;
+  const iList = $('m-items-list');
+  iList.innerHTML = '';
+  (proj.items || []).forEach(it => {
+    const dims = engine.getItemDimensions(it.id);
+    if (!dims) return;
+    const row = document.createElement('div');
+    row.className = 'm-row';
+    row.innerHTML = `
+      <div class="m-row-head">
+        <span class="m-row-title">${it.label || it.model || it.kind}</span>
+        <button class="sm i-focus" title="Selecionar no 3D">🎯</button>
+      </div>
+      <div class="m-row-inputs">
+        <label>L<input type="number" class="i-w" step="0.05" min="0.1" value="${dims.w.toFixed(2)}" /></label>
+        <label>A<input type="number" class="i-h" step="0.05" min="0.1" value="${dims.h.toFixed(2)}" /></label>
+        <label>P<input type="number" class="i-d" step="0.05" min="0.1" value="${dims.d.toFixed(2)}" /></label>
+        <button class="sm primary i-apply">✓</button>
+      </div>
+    `;
+    row.querySelector('.i-focus').addEventListener('click', () => {
+      engine.setEditMode(true);
+      engine.selectItem(it.id);
+      showToast(`🎯 Selecionado: ${it.label || it.model}`);
+    });
+    row.querySelector('.i-apply').addEventListener('click', async () => {
+      const w = parseFloat(row.querySelector('.i-w').value);
+      const h = parseFloat(row.querySelector('.i-h').value);
+      const d = parseFloat(row.querySelector('.i-d').value);
+      await engine.setItemDimensions(it.id, { w, h, d });
+      saveProjectLocally(engine.project);
+      showToast(`📏 ${it.label || 'Móvel'}: ${w.toFixed(2)}×${h.toFixed(2)}×${d.toFixed(2)} m`);
+    });
+    iList.appendChild(row);
+  });
 }
 
 // ==========================================
@@ -167,22 +306,37 @@ function updateInspector(item) {
     return;
   }
   $('sel-label').textContent = item.label || item.model || 'Móvel';
+  const dims = engine.getItemDimensions(item.id);
+  if (dims) {
+    $('sel-dim-w').value = dims.w.toFixed(2);
+    $('sel-dim-h').value = dims.h.toFixed(2);
+    $('sel-dim-d').value = dims.d.toFixed(2);
+  }
   bar.classList.add('open');
 }
 
+$('btn-sel-apply-dim').addEventListener('click', async () => {
+  if (!engine.selectedId) return;
+  const w = parseFloat($('sel-dim-w').value);
+  const h = parseFloat($('sel-dim-h').value);
+  const d = parseFloat($('sel-dim-d').value);
+  await engine.setItemDimensions(engine.selectedId, { w, h, d });
+  saveProjectLocally(engine.project);
+  showToast(`📏 Medidas aplicadas: ${w.toFixed(2)} × ${h.toFixed(2)} × ${d.toFixed(2)} m`);
+});
 $('btn-sel-left').addEventListener('click', () => engine.nudgeSelected(-0.15, 0));
 $('btn-sel-right').addEventListener('click', () => engine.nudgeSelected(0.15, 0));
 $('btn-sel-up').addEventListener('click', () => engine.nudgeSelected(0, -0.15));
 $('btn-sel-down').addEventListener('click', () => engine.nudgeSelected(0, 0.15));
 $('btn-sel-rot').addEventListener('click', () => engine.rotateSelected(Math.PI / 4));
-$('btn-sel-smaller').addEventListener('click', () => engine.scaleSelected(0.92));
-$('btn-sel-bigger').addEventListener('click', () => engine.scaleSelected(1.08));
 $('btn-sel-dup').addEventListener('click', async () => {
   await engine.duplicateSelected();
+  saveProjectLocally(engine.project);
   showToast('📋 Móvel duplicado! Arraste para posicionar.');
 });
 $('btn-sel-delete').addEventListener('click', () => {
   engine.deleteSelected();
+  saveProjectLocally(engine.project);
   showToast('Móvel removido');
 });
 $('btn-sel-close').addEventListener('click', () => engine.selectItem(null));
@@ -237,13 +391,72 @@ document.querySelectorAll('.light-btn').forEach(btn => {
   });
 });
 
+function toggleCotas3D() {
+  const next = !engine.showDimensions;
+  engine.setDimensionsVisible(next);
+  $('btn-cotas').classList.toggle('active', next);
+  $('btn-m-cotas').classList.toggle('active', next);
+  $('btn-m-cotas').textContent = next ? '👁️ Ocultar Cotas no 3D' : '👁️ Mostrar Cotas no 3D';
+  showToast(next ? '📏 Cotas de paredes e cômodos visíveis no 3D!' : 'Cotas ocultadas');
+}
+$('btn-cotas').addEventListener('click', toggleCotas3D);
+$('btn-m-cotas').addEventListener('click', toggleCotas3D);
+
 $('btn-toggle-drawer').addEventListener('click', () => {
+  $('measures-drawer').classList.remove('open');
+  $('btn-toggle-measures').classList.remove('active');
   const open = $('left-drawer').classList.toggle('open');
   $('btn-toggle-drawer').classList.toggle('active', open);
 });
 $('btn-close-drawer').addEventListener('click', () => {
   $('left-drawer').classList.remove('open');
   $('btn-toggle-drawer').classList.remove('active');
+});
+
+$('btn-toggle-measures').addEventListener('click', () => {
+  $('left-drawer').classList.remove('open');
+  $('btn-toggle-drawer').classList.remove('active');
+  const open = $('measures-drawer').classList.toggle('open');
+  $('btn-toggle-measures').classList.toggle('active', open);
+  if (open) renderMeasuresUI();
+});
+$('btn-close-measures').addEventListener('click', () => {
+  $('measures-drawer').classList.remove('open');
+  $('btn-toggle-measures').classList.remove('active');
+});
+
+document.querySelectorAll('.m-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.m-tab').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.m-pane').forEach(p => p.classList.toggle('active', p.id === btn.dataset.mtab));
+    if (btn.dataset.mtab === 'mtab-items') renderMeasuresItems();
+  });
+});
+
+$('btn-add-wall').addEventListener('click', async () => {
+  await engine.addExactWall({
+    x1: parseFloat($('nw-x1').value),
+    z1: parseFloat($('nw-z1').value),
+    length: parseFloat($('nw-len').value),
+    h: parseFloat($('nw-h').value),
+    dir: $('nw-dir').value
+  });
+  saveProjectLocally(engine.project);
+  syncUIWithProject(engine.project);
+  showToast('🧱 Nova parede adicionada com medida exata!');
+});
+
+$('btn-tape-toggle').addEventListener('click', () => {
+  const next = !engine.measureMode;
+  engine.setMeasureMode(next);
+  showToast(next ? '📐 Trena 3D ativa: clique em 2 pontos na cena!' : 'Trena 3D desativada');
+});
+$('btn-tape-clear').addEventListener('click', () => engine.clearMeasure());
+
+$('btn-m-reset').addEventListener('click', async () => {
+  localStorage.removeItem(STORAGE_KEY);
+  await loadProjectIntoStudio(createAp205Preset());
+  showToast('🔄 Medidas originais do Apê 205 restauradas!');
 });
 
 $('btn-edit-mode').addEventListener('click', () => {
@@ -439,15 +652,21 @@ $('btn-json-load').addEventListener('click', async () => {
   }
 });
 $('btn-restore-ap205').addEventListener('click', async () => {
+  localStorage.removeItem(STORAGE_KEY);
   closeStudioModal();
   await loadProjectIntoStudio(createAp205Preset());
   showToast('🏠 Apê 205 (Demo) restaurado!');
 });
 
 // ==========================================
-// 6. BOOT APPLICATION WITH APÊ 205 DEMO
+// 6. BOOT APPLICATION (RESTORE SAVED OR APÊ 205 DEMO)
 // ==========================================
 buildPalettesUI();
 buildCatalogUI();
 buildSwatchesUI();
-loadProjectIntoStudio(createAp205Preset());
+let initialProject = createAp205Preset();
+try {
+  const savedRaw = localStorage.getItem(STORAGE_KEY);
+  if (savedRaw) initialProject = normalizeProjectJson(JSON.parse(savedRaw));
+} catch {}
+loadProjectIntoStudio(initialProject);
