@@ -40,16 +40,25 @@ export function createAp205Preset() {
       { x: 5.58, z: 3.15, rotY: Math.PI / 2, w: 0.76, h: 2.12 }
     ],
     windows: [
-      { x: 8.15, z: 1.70, w: 1.60, h: 2.18, y: 0, rotY: Math.PI / 2, isBalcony: true }
+      { x: 8.15, z: 1.70, w: 1.60, h: 2.18, y: 0, rotY: Math.PI / 2, isBalcony: true, frame: 'black' },
+      { x: 2.85, z: 6.35, w: 1.48, h: 1.32, y: 1.02, rotY: 0, isBalcony: false, frame: 'black', blind: true },
+      { x: 0.85, z: 5.45, w: 1.05, h: 1.10, y: 1.12, rotY: 0, isBalcony: false, frame: 'black' }
     ],
     curtains: [
-      { x: 8.05, z: 1.25, w: 0.72, h: 2.52, rotY: Math.PI / 2 },
-      { x: 2.65, z: 6.24, w: 1.48, h: 2.52, rotY: 0 }
+      { x: 8.05, z: 1.25, w: 0.72, h: 2.52, rotY: Math.PI / 2 }
     ],
     ceilingLeds: [
       { x: 6.6, z: 1.25, w: 2.4, d: 0.035 },
+      { x: 0.95, z: 2.85, w: 0.035, d: 2.10 },
       { x: 6.87, z: 4.1, w: 1.75, d: 0.035 },
       { x: 6.01, z: 4.71, w: 0.035, d: 1.25 }
+    ],
+    ceilingFixtures: [
+      { type: 'plafon', x: 2.95, z: 4.55, size: 0.34 },
+      { type: 'plafon', x: 6.87, z: 4.45, size: 0.34 },
+      { type: 'spot-double', x: 0.95, z: 1.65 },
+      { type: 'spot-double', x: 0.95, z: 4.35 },
+      { type: 'spot-double', x: 4.85, z: 1.95 }
     ],
     lights: [
       { type: 'point', x: 3.15, y: 2.38, z: 1.55, intensity: 1.0 },
@@ -68,22 +77,26 @@ export function createAp205Preset() {
     ],
     rugs: [
       { x: 6.60, z: 1.35, w: 2.70, d: 1.85 },
-      { x: 6.87, z: 5.10, w: 2.15, d: 2.30 }
+      { x: 6.87, z: 5.10, w: 2.15, d: 2.30 },
+      { x: 2.98, z: 4.45, w: 1.42, d: 2.10 }
     ],
     artFrames: [
       { x: 6.22, y: 1.56, z: 0.085, accent: 'accent3' },
       { x: 6.98, y: 1.56, z: 0.085, accent: 'accent1' }
     ],
     items: [
-      // Arquitetura & Marcenaria sob medida do Apê 205
-      { id: 'passa-prato', label: 'Passa-Prato Mármore', type: 'joinery', kind: 'passa-prato', x: 1.68, y: 0, z: 1.85, rotY: 0 },
-      { id: 'dining-bench', label: 'Banco Canto Alemão + Pendente', type: 'joinery', kind: 'dining-bench', x: 3.15, y: 0, z: 2.30, rotY: 0 },
-      { id: 'tv-sala', label: 'Painel TV Sala Ripado + LED', type: 'joinery', kind: 'tv-panel', x: 6.75, y: 0, z: 2.52, w: 2.15, h: 2.25, rotY: Math.PI },
-      { id: 'cozinha-planejada', label: 'Cozinha & Lavanderia Planejada', type: 'joinery', kind: 'kitchen-ap205', x: 0.35, y: 0, z: 2.90, rotY: 0 },
+      // Arquitetura & Marcenaria sob medida ultra-detalhada do Apê 205
+      { id: 'passa-prato', label: 'Passa-Prato + Cantinho do Café + Serralheria', type: 'joinery', kind: 'passa-prato', x: 1.68, y: 0, z: 1.85, rotY: 0 },
+      { id: 'dining-bench', label: 'Banco Canto Alemão + Pendente LED', type: 'joinery', kind: 'dining-bench', x: 3.15, y: 0, z: 2.30, rotY: 0 },
+      { id: 'tv-sala', label: 'Painel TV Sala Ripado + Rack LED', type: 'joinery', kind: 'tv-panel', x: 6.75, y: 0, z: 2.52, w: 2.15, h: 2.25, rotY: Math.PI },
+      { id: 'side-tables-1', label: 'Mesinhas Laterais Douradas', type: 'joinery', kind: 'side-tables', x: 5.24, y: 0, z: 0.62, rotY: 0 },
+      { id: 'cozinha-planejada', label: 'Cozinha Planejada (Forno + Micro + LED)', type: 'joinery', kind: 'kitchen-ap205', x: 0.38, y: 0, z: 2.90, rotY: 0 },
       { id: 'ponte-casal', label: 'Cama Casal + Guarda-Roupa Ponte', type: 'joinery', kind: 'master-bridge', x: 6.87, y: 0, z: 5.65, rotY: 0 },
       { id: 'parede-tv-casal', label: 'Painel Casal + Penteadeira LED', type: 'joinery', kind: 'vanity-tv-wall', x: 7.28, y: 0, z: 2.71, rotY: 0 },
+      { id: 'office-lambris', label: 'Lambris LED + Aéreos Home Office', type: 'joinery', kind: 'office-lambris-overhead', x: 1.77, y: 0, z: 4.38, rotY: 0 },
+      { id: 'cama-solteiro', label: 'Cama Box Solteiro + Manta Oliva', type: 'joinery', kind: 'single-bed-custom', x: 2.28, y: 0, z: 3.74, rotY: 0 },
       { id: 'wardrobe-office', label: 'Guarda-Roupa 4 Portas (Office)', type: 'joinery', kind: 'wardrobe', x: 3.87, y: 0, z: 4.94, w: 2.60, h: 2.45, d: 0.55, doors: 4, rotY: -Math.PI / 2 },
-      { id: 'desk-office', label: 'Escrivaninha Home Office', type: 'joinery', kind: 'desk', x: 2.65, y: 0, z: 5.98, w: 1.65, d: 0.52, rotY: 0 },
+      { id: 'desk-office', label: 'Escrivaninha iMac + Gaveteiro', type: 'joinery', kind: 'desk', x: 2.72, y: 0, z: 5.98, w: 1.70, d: 0.54, rotY: 0 },
       { id: 'bwc-pack', label: 'Banheiro Completo (Box + Gabinete)', type: 'joinery', kind: 'bathroom-ap205', x: 4.90, y: 0, z: 4.70, rotY: 0 },
 
       // Móveis 3D Reais (Poly Haven GLTF 1K)
@@ -96,11 +109,9 @@ export function createAp205Preset() {
       { id: 'chair-1', label: 'Cadeira Jantar 1', type: 'gltf', model: 'dining_chair_02', x: 2.65, y: 0, z: 1.05, targetH: 0.84, rotY: 0, color: '#ede5d8', materialKind: 'fabric' },
       { id: 'chair-2', label: 'Cadeira Jantar 2', type: 'gltf', model: 'dining_chair_02', x: 3.15, y: 0, z: 1.05, targetH: 0.84, rotY: 0, color: '#ede5d8', materialKind: 'fabric' },
       { id: 'chair-3', label: 'Cadeira Jantar 3', type: 'gltf', model: 'dining_chair_02', x: 3.65, y: 0, z: 1.05, targetH: 0.84, rotY: 0, color: '#ede5d8', materialKind: 'fabric' },
-      { id: 'chair-4', label: 'Cadeira Jantar 4', type: 'gltf', model: 'dining_chair_02', x: 2.18, y: 0, z: 1.65, targetH: 0.84, rotY: Math.PI / 2, color: '#ede5d8', materialKind: 'fabric' },
-      { id: 'chair-office', label: 'Cadeira Home Office Oliva', type: 'gltf', model: 'dining_chair_02', x: 2.75, y: 0, z: 5.52, targetH: 0.84, rotY: Math.PI, color: '#627055', materialKind: 'velvet' },
-      { id: 'lamp-office', label: 'Luminária Home Office', type: 'gltf', model: 'desk_lamp_arm_01', x: 3.22, y: 0.76, z: 6.02, targetH: 0.42, rotY: -0.6 },
+      { id: 'chair-4', label: 'Cadeira Jantar 4', type: 'gltf', model: 'dining_chair_02', x: 2.26, y: 0, z: 1.65, targetH: 0.84, rotY: Math.PI / 2, color: '#ede5d8', materialKind: 'fabric' },
+      { id: 'chair-office', label: 'Cadeira Home Office Oliva', type: 'gltf', model: 'dining_chair_02', x: 2.86, y: 0, z: 5.45, targetH: 0.84, rotY: Math.PI, color: '#627055', materialKind: 'velvet' },
       { id: 'console-1', label: 'Aparador Hall Freijó', type: 'gltf', model: 'ClassicConsole_01', x: 3.15, y: 0, z: 0.28, fit: [1.15, 0.82, 0.36], rotY: 0, color: '#b06d38', materialKind: 'wood' },
-      { id: 'daybed-1', label: 'Cama Solteiro / Daybed', type: 'gltf', model: 'vintage_day_bed', x: 2.22, y: 0, z: 3.68, fit: [0.88, 0.90, 1.90], rotY: 0, color: '#ebe3d6', materialKind: 'fabric' },
       { id: 'plant-1', label: 'Planta Sala', type: 'gltf', model: 'potted_plant_04', x: 7.85, y: 0, z: 0.40, targetH: 1.28, rotY: 0 },
       { id: 'plant-2', label: 'Planta Sacada', type: 'gltf', model: 'potted_plant_02', x: 8.65, y: 0, z: 2.25, targetH: 0.95, rotY: 0 }
     ],

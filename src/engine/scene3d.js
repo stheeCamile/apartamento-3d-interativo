@@ -99,7 +99,14 @@ export class ApartmentEngine3D {
     this.scene.environmentIntensity = 0.6;
     RectAreaLightUniformsLib.init();
 
-    this.gltfLoader = new GLTFLoader();
+    const gltfManager = new THREE.LoadingManager();
+    gltfManager.setURLModifier(url => {
+      // Poly Haven hosts 1k GLTF textures under /Models/jpg/1k/<asset>/<file> instead of /Models/gltf/1k/<asset>/textures/<file>
+      const m = url.match(/^(https:\/\/dl\.polyhaven\.org\/file\/ph-assets\/Models)\/gltf\/1k\/([^/]+)\/textures\/(.+)$/);
+      if (m) return `${m[1]}/jpg/1k/${m[2]}/${m[3]}`;
+      return url;
+    });
+    this.gltfLoader = new GLTFLoader(gltfManager);
     this.gltfLoader.setCrossOrigin('anonymous');
     this.rgbeLoader = new RGBELoader();
     this.rgbeLoader.setCrossOrigin('anonymous');
@@ -642,12 +649,23 @@ export class ApartmentEngine3D {
       span: Math.max(maxX - minX, maxZ - minZ, 6)
     };
 
-    // 3. Ceiling + LED profiles
+    // 3. Ceiling + LED profiles + Architectural Plafons & Recessed Double Spots
     const cW = this.projectBounds.w + 0.2;
     const cD = this.projectBounds.d + 0.2;
     this._box(cW, 0.08, cD, this.mats.ceiling, this.projectBounds.cx, WALL_H + 0.02, this.projectBounds.cz, this.ceilingGroup, false);
     for (const cl of this.project.ceilingLeds || []) {
       this._box(cl.w, 0.02, cl.d, this.mats.led, cl.x, WALL_H - 0.025, cl.z, this.ceilingGroup, false);
+    }
+    for (const fix of this.project.ceilingFixtures || []) {
+      if (fix.type === 'plafon') {
+        const s = fix.size || 0.32;
+        this._rbox(s + 0.04, 0.032, s + 0.04, this.mats.trim, fix.x, WALL_H - 0.03, fix.z, 0.008, this.ceilingGroup, false);
+        this._box(s, 0.014, s, this.mats.led, fix.x, WALL_H - 0.046, fix.z, this.ceilingGroup, false);
+      } else if (fix.type === 'spot-double') {
+        this._box(0.18, 0.015, 0.10, this.mats.trim, fix.x, WALL_H - 0.022, fix.z, this.ceilingGroup, false);
+        this._box(0.055, 0.018, 0.055, this.mats.led, fix.x - 0.04, WALL_H - 0.026, fix.z, this.ceilingGroup, false);
+        this._box(0.055, 0.018, 0.055, this.mats.led, fix.x + 0.04, WALL_H - 0.026, fix.z, this.ceilingGroup, false);
+      }
     }
 
     // 4. Doors
@@ -662,16 +680,27 @@ export class ApartmentEngine3D {
       this.wallGroup.add(g);
     }
 
-    // 5. Windows / Balcony Glass
+    // 5. Windows / Balcony Glass (Slim black aluminum frames + optional roller blind)
     for (const win of this.project.windows || []) {
       const g = new THREE.Group();
       const ww = win.w || 1.5;
       const wh = win.h || 1.4;
       const wy = win.y ?? (win.isBalcony ? 0 : 1.0);
-      this._box(ww, wh, 0.03, this.mats.glass, 0, wy + wh / 2, 0, g, false);
-      this._box(0.045, wh + 0.02, 0.055, this.mats.trim, -ww / 2, wy + wh / 2, 0, g);
-      this._box(0.045, wh + 0.02, 0.055, this.mats.trim, ww / 2, wy + wh / 2, 0, g);
-      this._box(ww + 0.04, 0.045, 0.055, this.mats.trim, 0, wy + wh, 0, g);
+      const frameMat = win.frame === 'white' ? this.mats.trim : this.mats.darkMetal;
+      this._box(ww, wh, 0.024, this.mats.glass, 0, wy + wh / 2, 0, g, false);
+      // Outer slim aluminum frame + center mullion
+      this._box(0.036, wh + 0.02, 0.05, frameMat, -ww / 2, wy + wh / 2, 0, g);
+      this._box(0.036, wh + 0.02, 0.05, frameMat, ww / 2, wy + wh / 2, 0, g);
+      this._box(0.026, wh, 0.045, frameMat, 0, wy + wh / 2, 0, g);
+      this._box(ww + 0.04, 0.036, 0.05, frameMat, 0, wy + wh, 0, g);
+      this._box(ww + 0.04, 0.036, 0.05, frameMat, 0, wy, 0, g);
+      // Optional roller blind (persiana rolô) at top of window
+      if (win.blind) {
+        this._cyl(0.032, 0.032, ww + 0.14, this.mats.boucle, 0, wy + wh + 0.08, -0.05, g);
+        g.children[g.children.length - 1].rotation.z = Math.PI / 2;
+        this._box(ww + 0.10, 0.24, 0.012, this.mats.boucle, 0, wy + wh - 0.04, -0.06, g);
+        this._box(ww + 0.10, 0.018, 0.018, this.mats.trim, 0, wy + wh - 0.16, -0.06, g);
+      }
       g.position.set(win.x, 0, win.z);
       g.rotation.y = win.rotY || 0;
       this.wallGroup.add(g);
@@ -703,10 +732,11 @@ export class ApartmentEngine3D {
           color: 0xd8dfe3
         });
         reflector.position.z = 0.005;
-        // Smart mirror throttle: 0 ms GPU cost while moving or idle; refreshes once when camera settles!
+        // Smart mirror throttle: NEVER capture GTAOPass normal/depth overrideMaterial, and 0 ms cost while moving/idle!
         const origBeforeRender = reflector.onBeforeRender.bind(reflector);
         reflector._needsInit = true;
         reflector.onBeforeRender = (renderer, scene, camera, ...rest) => {
+          if (scene.overrideMaterial) return;
           if (!reflector._needsInit && (this.isCameraMoving || !this.mirrorDirty)) return;
           reflector._needsInit = false;
           origBeforeRender(renderer, scene, camera, ...rest);
@@ -772,14 +802,33 @@ export class ApartmentEngine3D {
     // Reset camera to fit the new floor plan
     this.setMode('orbit');
 
-    // 10. Items (Joinery + GLTF Models loaded in parallel for 4x faster startup!)
+    // 10. Items: spawn architectural joinery immediately (<0.2s), then load GLTF models in parallel with timeout!
     const items = this.project.items || [];
+    const joineryItems = items.filter(i => i.type !== 'gltf');
+    const gltfItems = items.filter(i => i.type === 'gltf');
     let done = 0;
-    await Promise.all(items.map(async item => {
+
+    for (const item of joineryItems) {
       try {
         await this._spawnItem(item);
       } catch (err) {
-        console.warn('Erro ao carregar item:', item.label || item.model, err);
+        console.warn('Erro ao montar marcenaria:', item.label, err);
+      }
+      done++;
+      onProgress?.(done, items.length, item.label || 'Marcenaria');
+    }
+    this.requestShadowUpdate();
+
+    const withTimeout = (promise, ms) => Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+    ]);
+
+    await Promise.all(gltfItems.map(async item => {
+      try {
+        await withTimeout(this._spawnItem(item), 15000);
+      } catch (err) {
+        console.warn('Erro/timeout ao carregar GLTF:', item.label || item.model, err?.message || err);
       }
       done++;
       onProgress?.(done, items.length, item.label || item.model || 'Móvel');
@@ -921,25 +970,81 @@ export class ApartmentEngine3D {
     const cyl = (rt, rb, h, mat, x, y, z, s = true) => this._cyl(rt, rb, h, mat, x, y, z, g, s);
 
     switch (item.kind) {
-      case 'passa-prato':
-        box(0.14, 0.96, 1.54, M.wall, 0, 0.48, 0);
-        rbox(0.46, 0.045, 1.56, M.marble, 0, 0.98, 0, 0.014);
-        box(0.14, 0.56, 1.54, M.wall, 0, 2.40, 0);
-        box(0.16, 1.18, 0.05, M.woodJoinery, 0, 1.59, -0.75);
-        box(0.16, 1.18, 0.05, M.woodJoinery, 0, 1.59, 0.75);
+      // ========================================================
+      // PASSA-PRATO + CANTINHO DO CAFÉ + PRATELEIRA SERRALHERIA (Fotos 3 & 4)
+      // ========================================================
+      case 'passa-prato': {
+        // Rodapé recuado escuro + corpo envelopado em madeira Freijó
+        box(0.38, 0.08, 1.48, M.plinth, 0, 0.04, 0);
+        // Cascata lateral esquerda (lado entrada) e tampo contínuo Freijó
+        rbox(0.46, 0.90, 0.04, M.woodJoinery, 0, 0.53, -0.76, 0.008);
+        rbox(0.46, 0.045, 1.56, M.woodJoinery, 0, 0.98, 0, 0.01);
+        // Portas e gavetões em laca Fendi com frisos escuros (ambos os lados)
+        rbox(0.42, 0.86, 1.46, M.fendi, 0, 0.52, 0, 0.008);
+        // Frisos verticais e horizontais de portas/gavetões
+        box(0.435, 0.86, 0.014, M.gap, 0, 0.52, -0.25);
+        box(0.435, 0.86, 0.014, M.gap, 0, 0.52, 0.25);
+        box(0.435, 0.014, 0.50, M.gap, 0, 0.52, -0.50);
+        // Fruteira/bowl cerâmico com frutinhas no balcão (Foto 3 & 4)
+        cyl(0.16, 0.09, 0.08, M.ceramic, 0, 1.04, -0.45);
+        cyl(0.032, 0.032, 0.045, M.accent3, -0.04, 1.08, -0.46);
+        cyl(0.03, 0.03, 0.045, M.accent1, 0.04, 1.08, -0.44);
+
+        // Torre Cantinho do Café encostada à parede do quarto (z = +0.54)
+        box(0.42, 0.08, 0.44, M.plinth, 0, 0.04, 0.54);
+        // Nicho duplo aberto em madeira Freijó (y: 1.00 a 1.78) com prateleira e LEDs!
+        box(0.44, 0.035, 0.48, M.woodJoinery, 0, 1.00, 0.54);
+        box(0.44, 0.03, 0.48, M.woodJoinery, 0, 1.38, 0.54);
+        box(0.44, 0.035, 0.48, M.woodJoinery, 0, 1.78, 0.54);
+        box(0.44, 0.80, 0.03, M.woodJoinery, 0, 1.39, 0.76);
+        box(0.44, 0.80, 0.03, M.woodJoinery, 0, 1.39, 0.31);
+        box(0.025, 0.78, 0.45, M.woodJoinery, -0.20, 1.39, 0.54);
+        // LEDs quentes dentro dos nichos do café
+        box(0.36, 0.012, 0.40, M.led, 0.02, 1.755, 0.54, false);
+        box(0.36, 0.012, 0.40, M.led, 0.02, 1.358, 0.54, false);
+        // Potes de vidro/tampa madeira + xícaras + tábua de madeira nos nichos (Foto 4!)
+        [-0.08, 0.04, 0.16].forEach(oz => {
+          cyl(0.032, 0.032, 0.14, M.glass, 0.04, 1.09, 0.46 + oz, false);
+          cyl(0.034, 0.034, 0.025, M.woodJoinery, 0.04, 1.17, 0.46 + oz);
+        });
+        [-0.09, -0.01, 0.07, 0.15].forEach(oz => {
+          cyl(0.024, 0.02, 0.055, M.ceramic, 0.05, 1.43, 0.50 + oz);
+        });
+        rbox(0.02, 0.24, 0.15, M.woodJoinery, -0.10, 1.14, 0.65, 0.006);
+        // Armário superior da torre até o teto com friso
+        rbox(0.44, 0.86, 0.48, M.fendi, 0, 2.23, 0.54, 0.008);
+        box(0.45, 0.86, 0.012, M.gap, 0, 2.23, 0.54);
+
+        // Prateleira suspensa do teto em serralheria dourada fina (Foto 3 & 4!)
+        rbox(0.36, 0.035, 0.96, M.woodJoinery, 0, 2.08, -0.22, 0.006);
+        [[-0.15, -0.66], [0.15, -0.66], [-0.15, 0.22], [0.15, 0.22]].forEach(([rx, rz]) => {
+          cyl(0.008, 0.008, 0.60, M.brass, rx, 2.38, rz, false);
+        });
+        box(0.32, 0.012, 0.012, M.brass, 0, 2.06, -0.66, false);
+        box(0.32, 0.012, 0.012, M.brass, 0, 2.06, 0.22, false);
+        // Vaso branco + plantinha pendente caindo pela borda externa da prateleira suspensa
+        cyl(0.085, 0.065, 0.13, M.ceramic, 0, 2.16, -0.42);
+        cyl(0.095, 0.08, 0.09, M.ceramic, 0, 2.14, 0.02);
+        // Copa cheia acima do vaso + ramo pendente caindo pelo lado da sala (x = +0.19, sem atravessar a prateleira)
+        rbox(0.14, 0.08, 0.14, M.leafGreen, 0, 2.25, -0.42, 0.03);
+        for (let i = 0; i < 4; i++) {
+          rbox(0.05, 0.045, 0.055, M.leafGreen, 0.19, 2.16 - i * 0.065, -0.42 + (i % 2 ? 0.03 : -0.02), 0.015);
+        }
         break;
+      }
 
       case 'dining-bench':
+        box(1.48, 0.07, 0.36, M.plinth, 0, 0.035, 0);
         rbox(1.55, 0.15, 0.46, M.boucle, 0, 0.38, 0, 0.04);
         rbox(1.55, 0.42, 0.09, M.boucle, 0, 0.65, 0.20, 0.035);
-        rbox(1.50, 0.28, 0.40, M.woodJoinery, 0, 0.14, 0, 0.01);
+        rbox(1.52, 0.24, 0.42, M.woodJoinery, 0, 0.19, 0, 0.01);
         rbox(0.38, 0.32, 0.12, M.accent3, -0.57, 0.61, 0.10, 0.04);
         rbox(0.38, 0.32, 0.12, M.accent1, 0.57, 0.61, 0.10, 0.04);
-        // Linear brass LED pendant over dining table
+        // Pendente linear dourado com LED quente sobre a mesa de jantar
         cyl(0.007, 0.007, 0.75, M.brass, -0.40, 2.30, -0.65, false);
         cyl(0.007, 0.007, 0.75, M.brass, 0.40, 2.30, -0.65, false);
         rbox(1.24, 0.035, 0.045, M.brass, 0, 1.92, -0.65, 0.01, false);
-        box(1.18, 0.012, 0.025, M.led, 0, 1.90, -0.65, false);
+        box(1.18, 0.014, 0.025, M.led, 0, 1.90, -0.65, false);
         break;
 
       case 'tv-panel': {
@@ -955,45 +1060,149 @@ export class ApartmentEngine3D {
         }
         box(pw, 0.024, 0.045, M.led, 0, ph + 0.03, 0.03, false);
         box(pw, 0.022, 0.045, M.led, 0, 0.53, 0.03, false);
-        rbox(pw, 0.30, 0.32, M.fendi, 0, 0.36, 0.14, 0.014);
+        // Rack suspenso Fendi com frisos dividindo 4 portas/gavetas
+        rbox(pw, 0.30, 0.32, M.fendi, 0, 0.36, 0.14, 0.012);
+        for (let i = -1; i <= 1; i++) {
+          box(0.012, 0.28, 0.012, M.gap, i * (pw / 4), 0.36, 0.30);
+        }
         box(pw - 0.05, 0.015, 0.04, M.led, 0, 0.20, 0.08, false);
+        // TV fina + objetos decorativos sobre o rack (livros + caixinha + vaso)
         box(Math.min(1.30, pw * 0.62), 0.74, 0.03, M.screen, 0, 1.38, 0.065);
+        rbox(0.24, 0.03, 0.18, M.boucle, -0.68, 0.525, 0.16, 0.005);
+        rbox(0.20, 0.028, 0.15, M.accent1, -0.68, 0.553, 0.16, 0.005);
+        cyl(0.055, 0.045, 0.15, M.ceramic, 0.72, 0.585, 0.16);
+        rbox(0.16, 0.06, 0.12, M.woodJoinery, 0.48, 0.54, 0.16, 0.008);
         break;
       }
 
-      case 'kitchen-ap205':
-        rbox(0.62, 0.88, 2.45, M.fendi, 0, 0.44, 0, 0.01);
-        rbox(0.64, 0.04, 2.45, M.marble, 0, 0.89, 0, 0.01);
-        // Upper cabinets with under-cabinet LED
-        rbox(0.36, 0.68, 2.25, M.fendi, -0.12, 1.92, 0, 0.01);
-        box(0.03, 0.015, 2.20, M.led, 0.04, 1.57, 0, false);
-        box(0.38, 0.015, 0.52, M.chrome, 0, 0.915, -0.45);
-        cyl(0.012, 0.012, 0.26, M.chrome, -0.17, 1.04, -0.45);
-        box(0.52, 0.02, 0.72, M.screen, 0, 0.92, 0.65);
-        rbox(0.72, 1.85, 0.70, M.chrome, 0.05, 0.925, -1.55, 0.02);
-        rbox(0.62, 0.88, 1.15, M.fendi, 0, 0.44, 1.90, 0.01);
-        rbox(0.64, 0.04, 1.15, M.marble, 0, 0.89, 1.90, 0.01);
+      // ========================================================
+      // COZINHA PLANEJADA ULTRA-DETALHADA (Foto 2 — Domum!)
+      // ========================================================
+      case 'kitchen-ap205': {
+        // Rodapé escuro recuado (zoclo)
+        box(0.54, 0.11, 2.40, M.plinth, -0.04, 0.055, 0);
+        // Corpo armários inferiores Fendi
+        rbox(0.60, 0.77, 2.45, M.fendi, 0, 0.495, 0, 0.008);
+        // Frisos escuros reais: 2 portas pia + gaveteiro 3 gavetas + porta-temperos + forno!
+        box(0.014, 0.77, 0.014, M.gap, 0.302, 0.495, -0.65);
+        box(0.014, 0.77, 0.014, M.gap, 0.302, 0.495, -0.12);
+        box(0.014, 0.77, 0.014, M.gap, 0.302, 0.495, 0.40);
+        box(0.014, 0.77, 0.014, M.gap, 0.302, 0.495, 0.58);
+        // 3 gavetas com frisos horizontais escuros (z: -0.12 a +0.40)
+        box(0.015, 0.014, 0.52, M.gap, 0.302, 0.68, 0.14);
+        box(0.015, 0.014, 0.52, M.gap, 0.302, 0.49, 0.14);
+        box(0.015, 0.014, 0.52, M.gap, 0.302, 0.30, 0.14);
+        // Puxadores perfil cava finos
+        box(0.016, 0.014, 1.04, M.gap, 0.302, 0.85, -0.66);
+
+        // FORNO ELÉTRICO DE EMBUTIR sob o cooktop (z: +0.62 a +1.18)
+        rbox(0.05, 0.58, 0.54, M.darkMetal, 0.295, 0.52, 0.90, 0.008);
+        box(0.02, 0.42, 0.48, M.screen, 0.315, 0.46, 0.90);
+        // Painel superior do forno + puxador inox + 2 botões giratórios
+        box(0.022, 0.10, 0.50, M.darkMetal, 0.315, 0.74, 0.90);
+        cyl(0.01, 0.01, 0.42, M.chrome, 0.335, 0.65, 0.90);
+        g.children[g.children.length - 1].rotation.x = Math.PI / 2;
+        cyl(0.018, 0.018, 0.022, M.chrome, 0.33, 0.74, 0.74);
+        g.children[g.children.length - 1].rotation.z = Math.PI / 2;
+        cyl(0.018, 0.018, 0.022, M.chrome, 0.33, 0.74, 1.06);
+        g.children[g.children.length - 1].rotation.z = Math.PI / 2;
+
+        // Bancada + frontão (backsplash lip)
+        rbox(0.64, 0.045, 2.46, M.marble, 0.01, 0.90, 0, 0.01);
+        box(0.03, 0.10, 2.46, M.marble, -0.29, 0.97, 0);
+        // Cuba inox funda + Torneira gourmet curva bica alta
+        box(0.38, 0.018, 0.52, M.darkMetal, 0.02, 0.922, -0.58);
+        cyl(0.013, 0.015, 0.28, M.chrome, -0.18, 1.06, -0.58);
+        cyl(0.011, 0.011, 0.14, M.chrome, -0.11, 1.19, -0.58);
+        g.children[g.children.length - 1].rotation.z = Math.PI / 2;
+        cyl(0.01, 0.01, 0.07, M.chrome, -0.04, 1.155, -0.58);
+
+        // Bandeja de madeira com potes e utensílios na bancada (Foto 2!)
+        rbox(0.24, 0.018, 0.34, M.woodJoinery, 0.04, 0.93, 0.12, 0.006);
+        cyl(0.042, 0.04, 0.13, M.ceramic, 0.02, 1.00, 0.03);
+        cyl(0.038, 0.038, 0.09, M.ceramic, 0.06, 0.98, 0.14);
+        cyl(0.035, 0.035, 0.10, M.boucle, -0.01, 0.99, 0.21);
+
+        // Cooktop 4 bocas com trempes
+        box(0.48, 0.018, 0.62, M.screen, 0.02, 0.925, 0.88);
+        [[-0.11, 0.72], [0.11, 0.72], [-0.11, 1.02], [0.11, 1.02]].forEach(([bx, bz]) => {
+          cyl(0.065, 0.065, 0.014, M.darkMetal, bx, 0.94, bz);
+        });
+
+        // Armários aéreos até o teto (y: 1.56 a 2.66) com frisos reais
+        rbox(0.36, 1.08, 1.12, M.fendi, -0.12, 2.12, -0.66, 0.008);
+        box(0.014, 1.08, 0.014, M.gap, 0.062, 2.12, -0.66);
+        // Nicho madeira Freijó com MICRO-ONDAS embutido (z: -0.09 a +0.52, y: 1.58 a 2.00)
+        box(0.38, 0.03, 0.62, M.woodJoinery, -0.11, 1.59, 0.21);
+        box(0.38, 0.03, 0.62, M.woodJoinery, -0.11, 2.00, 0.21);
+        box(0.38, 0.42, 0.03, M.woodJoinery, -0.11, 1.795, -0.09);
+        box(0.38, 0.42, 0.03, M.woodJoinery, -0.11, 1.795, 0.51);
+        rbox(0.32, 0.30, 0.50, M.trim, -0.09, 1.76, 0.21, 0.008);
+        box(0.012, 0.28, 0.012, M.gap, 0.072, 1.76, 0.35);
+        box(0.014, 0.24, 0.10, M.darkMetal, 0.072, 1.76, 0.41);
+        // Armário acima do micro-ondas + armário acima do cooktop
+        rbox(0.36, 0.64, 0.62, M.fendi, -0.12, 2.34, 0.21, 0.008);
+        rbox(0.36, 1.06, 0.70, M.fendi, -0.12, 2.13, 0.88, 0.008);
+        box(0.014, 0.014, 0.70, M.gap, 0.062, 2.06, 0.88);
+        // Coifa / depurador slim inox sob o armário do cooktop
+        rbox(0.42, 0.055, 0.66, M.inox, -0.07, 1.56, 0.88, 0.006);
+        // Fita LED contínua iluminando todo o frontão
+        box(0.025, 0.015, 2.36, M.led, 0.04, 1.565, 0, false);
+
+        // GELADEIRA INOX 2 PORTAS + ARMÁRIO AÉREO NICHO GELADEIRA ATÉ O TETO (Foto 2!)
+        box(0.66, 0.06, 0.68, M.plinth, 0.03, 0.03, -1.60);
+        rbox(0.70, 1.84, 0.70, M.inox, 0.04, 0.98, -1.60, 0.022);
+        // Divisão freezer/geladeira + puxadores embutidos + painel digital escuro
+        box(0.02, 0.022, 0.71, M.darkMetal, 0.39, 0.72, -1.60);
+        box(0.02, 0.018, 0.66, M.chrome, 0.395, 0.745, -1.60);
+        box(0.02, 0.018, 0.66, M.chrome, 0.395, 0.695, -1.60);
+        rbox(0.02, 0.42, 0.16, M.darkMetal, 0.392, 1.44, -1.60, 0.008);
+        // Armário superior acima da geladeira até o teto
+        rbox(0.62, 0.66, 0.72, M.fendi, 0.0, 2.33, -1.60, 0.008);
+        box(0.014, 0.66, 0.014, M.gap, 0.312, 2.33, -1.60);
+
+        // Área de serviço detalhada (z: +1.92)
+        box(0.54, 0.10, 1.10, M.plinth, -0.04, 0.05, 1.92);
+        rbox(0.60, 0.78, 1.15, M.fendi, 0, 0.49, 1.92, 0.008);
+        box(0.014, 0.78, 0.014, M.gap, 0.302, 0.49, 1.92);
+        rbox(0.64, 0.04, 1.16, M.marble, 0.01, 0.90, 1.92, 0.01);
+        box(0.36, 0.016, 0.42, M.chrome, 0.02, 0.922, 1.72);
+        rbox(0.36, 0.80, 1.14, M.fendi, -0.12, 2.24, 1.92, 0.008);
+        box(0.014, 0.80, 0.014, M.gap, 0.062, 2.24, 1.92);
         break;
+      }
 
       case 'master-bridge':
-        // Custom bridge wardrobe + bed around z=0 (centered at x=6.87, z=5.65)
+        // Nicho madeira atrás da cama + prateleira LED + decorações
         box(1.48, 2.00, 0.04, M.woodJoinery, 0, 1.00, 0.61);
-        box(1.46, 0.03, 0.22, M.woodJoinery, 0, 1.55, 0.51);
+        box(1.46, 0.032, 0.22, M.woodJoinery, 0, 1.55, 0.51);
         box(1.42, 0.015, 0.02, M.led, 0, 1.53, 0.56, false);
-        // Upholstered headboard + bed
+        // Porta-retrato, caixinha e vasinho na prateleira da cabeceira
+        rbox(0.14, 0.18, 0.02, M.darkMetal, -0.45, 1.65, 0.52, 0.004);
+        box(0.11, 0.15, 0.024, M.boucle, -0.45, 1.65, 0.516, false);
+        rbox(0.15, 0.06, 0.10, M.ceramic, 0.02, 1.595, 0.51, 0.008);
+        cyl(0.042, 0.035, 0.11, M.ceramic, 0.46, 1.62, 0.51);
+        rbox(0.08, 0.07, 0.08, M.leafGreen, 0.46, 1.70, 0.51, 0.02);
+        // Cabeceira estofada + cama casal com manta e almofadas
         rbox(1.42, 0.68, 0.08, M.boucle, 0, 0.78, 0.55, 0.03);
         rbox(1.38, 0.26, 1.88, M.woodJoinery, 0, 0.13, -0.37, 0.02);
         rbox(1.36, 0.22, 1.86, M.boucle, 0, 0.37, -0.37, 0.06);
-        rbox(1.38, 0.08, 1.10, M.taupe, 0, 0.49, -0.70, 0.03);
+        rbox(1.38, 0.085, 1.08, M.taupe, 0, 0.49, -0.70, 0.03);
         rbox(0.55, 0.13, 0.34, M.boucle, -0.35, 0.53, 0.37, 0.045);
         rbox(0.55, 0.13, 0.34, M.boucle, 0.35, 0.53, 0.37, 0.045);
         rbox(0.46, 0.14, 0.18, M.accent1, 0, 0.55, 0.17, 0.045);
-        // Bridge frame
+        // Armário Ponte com rodapé escuro, moldura Freijó e frisos impecáveis
         box(2.48, 2.52, 0.04, M.woodJoinery, 0, 1.26, 0.63);
-        rbox(0.50, 0.58, 0.52, M.fendi, -0.99, 0.29, 0.37, 0.008);
+        box(0.46, 0.07, 0.46, M.plinth, -0.99, 0.035, 0.37);
+        box(0.46, 0.07, 0.46, M.plinth, 0.99, 0.035, 0.37);
+        rbox(0.50, 0.52, 0.52, M.fendi, -0.99, 0.33, 0.37, 0.008);
+        box(0.50, 0.012, 0.012, M.gap, -0.99, 0.33, 0.108);
         rbox(0.50, 1.45, 0.52, M.fendi, -0.99, 1.78, 0.37, 0.008);
-        rbox(0.50, 0.58, 0.52, M.fendi, 0.99, 0.29, 0.37, 0.008);
+        cyl(0.008, 0.008, 0.30, M.brass, -0.78, 1.45, 0.10);
+        rbox(0.50, 0.52, 0.52, M.fendi, 0.99, 0.33, 0.37, 0.008);
+        box(0.50, 0.012, 0.012, M.gap, 0.99, 0.33, 0.108);
         rbox(0.50, 1.45, 0.52, M.fendi, 0.99, 1.78, 0.37, 0.008);
+        cyl(0.008, 0.008, 0.30, M.brass, 0.78, 1.45, 0.10);
         for (let px = -0.62; px <= 0.62; px += 0.36) {
           rbox(0.34, 0.52, 0.52, M.fendi, px, 2.24, 0.37, 0.006);
           box(0.015, 0.52, 0.53, M.gap, px + 0.175, 2.24, 0.37);
@@ -1006,13 +1215,21 @@ export class ApartmentEngine3D {
           box(0.018, 2.02, 0.03, M.woodJoinery, rx, 1.02, 0.03);
         }
         rbox(1.65, 0.45, 0.38, M.fendi, 0, 2.26, 0.17, 0.01);
+        [-0.41, 0, 0.41].forEach(gx => box(0.012, 0.44, 0.012, M.gap, gx, 2.26, 0.362));
         box(1.65, 0.025, 0.03, M.led, 0, 2.02, 0.03, false);
         box(0.95, 0.025, 0.03, M.led, -0.36, 0.62, 0.03, false);
+        // Cômoda suspensa com 2 gavetões frisados
         rbox(0.95, 0.46, 0.38, M.fendi, -0.36, 0.38, 0.17, 0.012);
+        box(0.94, 0.012, 0.012, M.gap, -0.36, 0.38, 0.362);
         box(0.95, 0.02, 0.04, M.led, -0.36, 0.14, 0.17, false);
         box(0.85, 0.48, 0.03, M.screen, -0.36, 1.38, 0.04);
+        // Bancada penteadeira com gaveta + bandejinha dourada e perfumes
         rbox(0.68, 0.14, 0.38, M.fendi, 0.47, 0.72, 0.17, 0.01);
-        // Rose velvet shell chair
+        box(0.66, 0.01, 0.01, M.gap, 0.47, 0.72, 0.362);
+        rbox(0.20, 0.012, 0.14, M.brass, 0.62, 0.796, 0.19, 0.004);
+        cyl(0.022, 0.022, 0.08, M.glass, 0.58, 0.84, 0.19, false);
+        cyl(0.018, 0.018, 0.065, M.accent2, 0.65, 0.835, 0.18);
+        // Cadeira concha veludo rosê
         rbox(0.40, 0.08, 0.38, M.accent2, 0.47, 0.44, 0.53, 0.035);
         rbox(0.40, 0.32, 0.08, M.accent2, 0.47, 0.62, 0.69, 0.035);
         [[-0.14, -0.12], [0.14, -0.12], [-0.14, 0.12], [0.14, 0.12]].forEach(([lx, lz]) => {
@@ -1020,27 +1237,116 @@ export class ApartmentEngine3D {
         });
         break;
 
+      // ========================================================
+      // HOME OFFICE / QUARTO SOLTEIRO ULTRA-DETALHADO (Foto 1!)
+      // ========================================================
+      case 'office-lambris-overhead': {
+        // 1. Lambris meia-parede em madeira Freijó em L (atrás da cama + parede fundo) com LED superior!
+        box(0.035, 0.96, 3.35, M.woodJoinery, 0, 0.48, 0);
+        box(0.02, 0.018, 3.32, M.led, 0.015, 0.968, 0, false);
+        // Parede de ligação no fundo (z = -1.65)
+        box(1.55, 0.96, 0.035, M.woodJoinery, 0.77, 0.48, -1.66);
+        box(1.52, 0.018, 0.02, M.led, 0.77, 0.968, -1.64, false);
+
+        // 2. Armário aéreo fechado até o teto + Nicho aberto em madeira Freijó com DUPLO LED (Foto 1!)
+        rbox(0.36, 0.72, 2.35, M.fendi, 0.19, 2.30, -0.25, 0.008);
+        for (let oz = -1.10; oz <= 0.60; oz += 0.46) {
+          box(0.014, 0.72, 0.012, M.gap, 0.372, 2.30, oz);
+        }
+        // Nicho madeira aberto abaixo do armário (y: 1.56 a 1.94)
+        box(0.36, 0.03, 2.35, M.woodJoinery, 0.19, 1.57, -0.25);
+        box(0.36, 0.03, 2.35, M.woodJoinery, 0.19, 1.93, -0.25);
+        box(0.36, 0.38, 0.03, M.woodJoinery, 0.19, 1.75, -1.41);
+        box(0.36, 0.38, 0.03, M.woodJoinery, 0.19, 1.75, 0.91);
+        box(0.03, 0.36, 2.32, M.woodJoinery, 0.025, 1.75, -0.25);
+        // LEDs superior (dentro do nicho) e inferior (sob o nicho)
+        box(0.02, 0.014, 2.28, M.led, 0.31, 1.91, -0.25, false);
+        box(0.02, 0.014, 2.28, M.led, 0.31, 1.548, -0.25, false);
+        // Livros e objetos decorativos dentro do nicho (Foto 1!)
+        [-1.18, -1.13, -1.08, -1.03].forEach((bz, idx) => {
+          rbox(0.18, 0.22 + (idx % 2) * 0.04, 0.032, idx % 2 === 0 ? M.boucle : M.darkMetal, 0.18, 1.70, bz, 0.004);
+        });
+        rbox(0.18, 0.035, 0.24, M.boucle, 0.20, 1.605, -0.35, 0.004);
+        rbox(0.15, 0.03, 0.20, M.accent1, 0.20, 1.635, -0.35, 0.004);
+        cyl(0.045, 0.04, 0.14, M.ceramic, 0.20, 1.66, 0.45);
+        break;
+      }
+
+      case 'single-bed-custom': {
+        // Cama box moderna (Foto 1): base reta limpa + colcha matelassê + manta verde oliva dobrada nos pés + travesseiros
+        rbox(0.92, 0.28, 1.92, M.fendi, 0, 0.14, 0, 0.015);
+        rbox(0.90, 0.22, 1.90, M.boucle, 0, 0.39, 0, 0.055);
+        // Manta verde oliva dobrada nos pés da cama (Foto 1!)
+        rbox(0.92, 0.065, 0.72, M.accent1, 0, 0.49, 0.46, 0.03);
+        rbox(0.06, 0.24, 0.70, M.accent1, 0.44, 0.38, 0.46, 0.025);
+        // Travesseiros + almofada verde oliva
+        rbox(0.68, 0.15, 0.34, M.boucle, 0, 0.56, -0.72, 0.045);
+        rbox(0.46, 0.15, 0.16, M.accent1, 0, 0.57, -0.50, 0.045);
+        break;
+      }
+
       case 'wardrobe': {
         const ww = item.w || 2.20;
         const wh = item.h || 2.45;
         const wd = item.d || 0.55;
         const doors = item.doors || 4;
         const dw = ww / doors;
+        box(ww - 0.04, 0.07, wd - 0.08, M.plinth, 0, 0.035, -0.02);
         for (let i = 0; i < doors; i++) {
           const ox = -ww / 2 + (i + 0.5) * dw;
-          rbox(dw - 0.015, wh, wd, M.fendi, ox, wh / 2, 0, 0.008);
-          cyl(0.009, 0.009, 0.36, M.brass, ox + (i % 2 === 0 ? dw * 0.36 : -dw * 0.36), 1.15, wd / 2 + 0.012);
+          rbox(dw - 0.016, wh - 0.07, wd, M.fendi, ox, 0.07 + (wh - 0.07) / 2, 0, 0.008);
+          if (i < doors - 1) box(0.012, wh - 0.07, 0.012, M.gap, ox + dw / 2, 0.07 + (wh - 0.07) / 2, wd / 2);
+          cyl(0.009, 0.009, 0.38, M.brass, ox + (i % 2 === 0 ? dw * 0.36 : -dw * 0.36), 1.18, wd / 2 + 0.014);
         }
         break;
       }
 
       case 'desk': {
-        const dw = item.w || 1.60;
-        const dd = item.d || 0.52;
-        rbox(dw, 0.04, dd, M.woodJoinery, 0, 0.74, 0, 0.01);
-        rbox(0.42, 0.70, dd - 0.02, M.fendi, -dw / 2 + 0.22, 0.35, 0, 0.01);
-        rbox(0.05, 0.72, dd - 0.04, M.woodJoinery, dw / 2 - 0.04, 0.36, 0, 0.008);
-        box(0.50, 0.30, 0.025, M.screen, 0.10, 0.96, 0.14);
+        const dw = item.w || 1.65;
+        const dd = item.d || 0.54;
+        // Tampo flutuante clean + balcão baixo frisado (3 gavetas + porta, Foto 1!)
+        rbox(dw, 0.042, dd, M.fendi, 0, 0.74, 0, 0.01);
+        rbox(0.56, 0.68, dd - 0.03, M.fendi, -dw / 2 + 0.29, 0.38, 0, 0.008);
+        box(0.54, 0.012, 0.012, M.gap, -dw / 2 + 0.29, 0.52, -dd / 2 + 0.014);
+        box(0.54, 0.012, 0.012, M.gap, -dw / 2 + 0.29, 0.32, -dd / 2 + 0.014);
+        rbox(0.045, 0.72, dd - 0.04, M.woodJoinery, dw / 2 - 0.04, 0.36, 0, 0.008);
+        // Monitor iMac slim com pedestal metálico + teclado + mouse + porta-canetas + luminária dourada + vasinho
+        rbox(0.56, 0.35, 0.022, M.darkMetal, 0.14, 1.02, 0.12, 0.008);
+        box(0.53, 0.31, 0.026, M.screen, 0.14, 1.03, 0.118);
+        box(0.10, 0.12, 0.015, M.chrome, 0.14, 0.82, 0.14);
+        rbox(0.16, 0.012, 0.12, M.chrome, 0.14, 0.765, 0.12, 0.004);
+        // Mousepad + teclado + mouse
+        rbox(0.46, 0.006, 0.22, M.boucle, 0.14, 0.764, -0.06, 0.003);
+        rbox(0.28, 0.012, 0.10, M.trim, 0.10, 0.772, -0.06, 0.003);
+        rbox(0.055, 0.014, 0.09, M.trim, 0.30, 0.772, -0.06, 0.006);
+        // Porta-canetas + vasinho com flores + caixinha decorativa (Foto 1!)
+        cyl(0.035, 0.032, 0.095, M.brass, 0.54, 0.805, -0.04);
+        cyl(0.048, 0.038, 0.11, M.ceramic, -0.58, 0.81, 0.04);
+        rbox(0.10, 0.075, 0.10, M.leafGreen, -0.58, 0.89, 0.04, 0.025);
+        rbox(0.14, 0.055, 0.10, M.boucle, -0.34, 0.785, 0.06, 0.006);
+        // Mini luminária dourada cônica
+        cyl(0.055, 0.055, 0.014, M.brass, -0.18, 0.768, 0.08);
+        cyl(0.008, 0.008, 0.20, M.brass, -0.18, 0.86, 0.08);
+        cyl(0.025, 0.065, 0.08, M.brass, -0.18, 0.96, 0.08);
+        break;
+      }
+
+      // ========================================================
+      // MESINHAS LATERAIS DUPLAS COM PÉS DOURADOS (Foto 3!)
+      // ========================================================
+      case 'side-tables': {
+        // Mesa alta (esquerda)
+        cyl(0.21, 0.21, 0.02, M.boucle, -0.14, 0.56, 0);
+        cyl(0.011, 0.011, 0.55, M.brass, -0.14, 0.28, 0);
+        cyl(0.14, 0.14, 0.012, M.boucle, -0.14, 0.008, 0);
+        // Vasinho branco + galho
+        cyl(0.042, 0.036, 0.15, M.ceramic, -0.14, 0.645, 0);
+        rbox(0.07, 0.11, 0.06, M.leafGreen, -0.14, 0.76, 0, 0.02);
+        // Mesa baixa (direita)
+        cyl(0.18, 0.18, 0.02, M.boucle, 0.16, 0.44, 0.14);
+        cyl(0.011, 0.011, 0.43, M.brass, 0.16, 0.22, 0.14);
+        cyl(0.12, 0.12, 0.012, M.boucle, 0.16, 0.008, 0.14);
+        rbox(0.16, 0.024, 0.12, M.accent1, 0.16, 0.462, 0.14, 0.004);
         break;
       }
 

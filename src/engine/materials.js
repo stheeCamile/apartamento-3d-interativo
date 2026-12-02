@@ -60,6 +60,11 @@ export function createMaterialLibrary(paletteId = 'classico-freijo') {
       clearcoatRoughness: 0.32
     }),
     gap: new THREE.MeshStandardMaterial({ color: c.gap, roughness: 0.85 }),
+    darkMetal: new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.32, metalness: 0.75 }),
+    inox: new THREE.MeshPhysicalMaterial({ color: 0xa6a39c, roughness: 0.26, metalness: 0.82, clearcoat: 0.15 }),
+    darkStone: new THREE.MeshPhysicalMaterial({ color: 0x262628, roughness: 0.18, metalness: 0.08, clearcoat: 0.55, clearcoatRoughness: 0.15 }),
+    leafGreen: new THREE.MeshStandardMaterial({ color: 0x4b6b3e, roughness: 0.72 }),
+    plinth: new THREE.MeshStandardMaterial({ color: 0x2a2520, roughness: 0.88 }),
     boucle: new THREE.MeshPhysicalMaterial({
       color: c.boucle,
       roughness: 0.92,

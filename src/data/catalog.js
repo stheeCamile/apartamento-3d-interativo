@@ -30,6 +30,30 @@ export const FURNITURE_CATALOG = [
     }
   },
   {
+    id: 'cat-sidetables',
+    label: 'Mesinhas Laterais Duplas',
+    category: 'Sala',
+    icon: '🥂',
+    template: {
+      label: 'Mesinhas Laterais Douradas',
+      type: 'joinery',
+      kind: 'side-tables',
+      rotY: 0
+    }
+  },
+  {
+    id: 'cat-singlebed',
+    label: 'Cama Box Solteiro',
+    category: 'Quartos',
+    icon: '🛏️',
+    template: {
+      label: 'Cama Box + Manta Oliva',
+      type: 'joinery',
+      kind: 'single-bed-custom',
+      rotY: 0
+    }
+  },
+  {
     id: 'cat-coffee',
     label: 'Mesa de Centro',
     category: 'Sala',
